@@ -171,6 +171,7 @@ export interface ChatMessage {
   linkedTaskId?: string; // If original message spawned a task
   attachment?: TaskAttachment;
   voiceDuration?: number; // In seconds
+  forwardedFrom?: string;
   mentions?: string[]; // user IDs
   isEncrypted?: boolean;
   keyVersion?: number;

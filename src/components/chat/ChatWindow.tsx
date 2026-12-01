@@ -43,6 +43,7 @@ export const ChatWindow: React.FC = () => {
     isLoadingOlderMessages,
     loadOlderMessages,
     sendTypingIndicator,
+    addToast,
   } = useAppStore();
 
   const [inputText, setInputText] = useState('');
@@ -60,6 +61,12 @@ export const ChatWindow: React.FC = () => {
   const docInputRef = useRef<HTMLInputElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastTypingTimestampRef = useRef<number>(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<BlobPart[]>([]);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingStartedAtRef = useRef<number | null>(null);
+  const recordingChatIdRef = useRef<string | null>(null);
+  const recordingCancelledRef = useRef(false);
 
   // Linked task and tasks associated with this chat (direct links, task cards, department channel, or participants)
   const linkedTask = activeChat?.linkedTaskId ? tasks.find((t) => t.id === activeChat.linkedTaskId) : null;
@@ -96,6 +103,16 @@ export const ChatWindow: React.FC = () => {
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      recordingCancelledRef.current = true;
+      if (mediaRecorderRef.current?.state !== 'inactive') {
+        mediaRecorderRef.current?.stop();
+      }
+      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
   }, []);
 
   if (!activeChat) {
@@ -288,30 +305,133 @@ export const ChatWindow: React.FC = () => {
     setShowMentionMenu(false);
   };
 
-  const startRecordingVoice = () => {
-    setIsRecordingVoice(true);
-    if (activeChat) {
+  const stopVoiceRecording = (discard: boolean) => {
+    if (discard) recordingCancelledRef.current = true;
+    setIsRecordingVoice(false);
+
+    const chatId = recordingChatIdRef.current;
+    if (chatId) sendTypingIndicator(chatId, false, 'idle');
+
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    } else {
+      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+      recordingStreamRef.current = null;
+    }
+  };
+
+  const startRecordingVoice = async () => {
+    if (!activeChat) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      addToast('Voice recording is not supported in this browser. Use a secure connection and try again.', 'error');
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const supportedMimeType = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+        'audio/mp4',
+      ].find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
+      const recorder = supportedMimeType
+        ? new MediaRecorder(stream, { mimeType: supportedMimeType })
+        : new MediaRecorder(stream);
+
+      recordingStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      recordingStartedAtRef.current = Date.now();
+      recordingChatIdRef.current = activeChat.id;
+      recordingCancelledRef.current = false;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+      };
+
+      recorder.onerror = () => {
+        recordingCancelledRef.current = true;
+        addToast('Recording failed. Please check microphone permissions and try again.', 'error');
+        setIsRecordingVoice(false);
+        const chatId = recordingChatIdRef.current;
+        if (chatId) sendTypingIndicator(chatId, false, 'idle');
+      };
+
+      recorder.onstop = () => {
+        const chunks = recordingChunksRef.current;
+        recordingChunksRef.current = [];
+        const mimeType = recorder.mimeType || supportedMimeType || 'audio/webm';
+        const duration = Math.max(
+          1,
+          Math.round((Date.now() - (recordingStartedAtRef.current || Date.now())) / 1000)
+        );
+        const chatId = recordingChatIdRef.current;
+
+        recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+        recordingStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        recordingStartedAtRef.current = null;
+        recordingChatIdRef.current = null;
+
+        if (recordingCancelledRef.current) return;
+        if (!chatId || chunks.length === 0) {
+          addToast('No audio was captured. Please try recording again.', 'error');
+          return;
+        }
+
+        const audioBlob = new Blob(chunks, { type: mimeType });
+        if (audioBlob.size === 0) {
+          addToast('No audio was captured. Please try recording again.', 'error');
+          return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result !== 'string') {
+            addToast('Could not prepare the voice note for sending.', 'error');
+            return;
+          }
+          const extension = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
+          sendMessage(chatId, '', {
+            attachment: {
+              id: `voice_${Date.now()}`,
+              name: `Voice note.${extension}`,
+              type: 'doc',
+              url: reader.result,
+              size: formatFileSize(audioBlob.size),
+            },
+            voiceDuration: duration,
+          });
+        };
+        reader.onerror = () => addToast('Could not prepare the voice note for sending.', 'error');
+        reader.readAsDataURL(audioBlob);
+      };
+
+      recorder.start();
+      setRecordingSeconds(0);
+      setIsRecordingVoice(true);
       sendTypingIndicator(activeChat.id, true, 'recording', activeChat.participantIds);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+      recordingStreamRef.current = null;
+      mediaRecorderRef.current = null;
+      recordingChatIdRef.current = null;
+      recordingStartedAtRef.current = null;
+      const chatId = activeChat.id;
+      sendTypingIndicator(chatId, false, 'idle');
+      setIsRecordingVoice(false);
+      console.error('Could not start voice recording:', error);
+      addToast('Could not access the microphone. Check microphone permissions and try again.', 'error');
     }
   };
 
-  const cancelRecordingVoice = () => {
-    setIsRecordingVoice(false);
-    if (activeChat) {
-      sendTypingIndicator(activeChat.id, false, 'idle', activeChat.participantIds);
-    }
-  };
+  const cancelRecordingVoice = () => stopVoiceRecording(true);
 
-  const handleSendVoiceNote = () => {
-    setIsRecordingVoice(false);
-    if (activeChat) {
-      sendTypingIndicator(activeChat.id, false, 'idle', activeChat.participantIds);
-    }
-    const duration = Math.max(3, recordingSeconds);
-    sendMessage(activeChat.id, '', {
-      voiceDuration: duration,
-    });
-  };
+  const handleSendVoiceNote = () => stopVoiceRecording(false);
 
   const typingInfo = activeChat ? typingStatus[activeChat.id] : undefined;
   const isCurrentChatTyping = Boolean(typingInfo);
@@ -772,12 +892,12 @@ export const ChatWindow: React.FC = () => {
               />
             </div>
 
-            {/* Voice note simulation trigger */}
+            {/* Voice note recording trigger */}
             {!inputText.trim() && !pendingAttachment && (
               <button
                 onClick={startRecordingVoice}
                 className="p-2 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors shrink-0"
-                title="Hold or click to record voice note"
+                title="Record a voice note"
               >
                 <Mic className="w-4 h-4" />
               </button>

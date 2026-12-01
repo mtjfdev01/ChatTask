@@ -390,6 +390,7 @@ export interface DmsSyncPayload {
   conversations?: Chat[];
   messages?: ChatMessage[];
   notifications?: AppNotification[];
+  connected?: boolean;
   changed: DmsSyncChangedFlags;
   timestamp: number;
 }
@@ -460,6 +461,7 @@ class DmsApiService {
   private isLiveSyncActive = false;
   private isSyncing = false;
   private lastSyncTimestamp: number = 0;
+  private lastReportedConnected: boolean | null = null;
   private broadcastChannel: BroadcastChannel | null = null;
   private tickCount: number = 0;
 
@@ -587,11 +589,11 @@ class DmsApiService {
       }
 
       this.tickCount++;
-      const isEvery4Ticks = this.tickCount % 4 === 0; // ~120s (users directory check)
-      const isEvery2Ticks = this.tickCount % 2 === 0; // ~60s (tasks check)
+      const isEvery4Ticks = this.tickCount % 4 === 0;
+      const isEvery2Ticks = this.tickCount % 2 === 0;
 
       if (isEvery4Ticks) {
-        this.triggerSync('users').catch(() => {});
+        this.triggerSync('tasks_and_users').catch(() => {});
       } else if (isEvery2Ticks) {
         this.triggerSync('tasks').catch(() => {});
       }
@@ -653,7 +655,7 @@ class DmsApiService {
    * Execute an immediate sync cycle for specified scope or all entities
    */
   public async triggerSync(
-    scope: 'all' | 'messages' | 'tasks' | 'users' | 'conversations' | 'notifications' = 'all'
+    scope: 'all' | 'messages' | 'tasks' | 'users' | 'tasks_and_users' | 'conversations' | 'notifications' = 'all'
   ): Promise<DmsSyncPayload | null> {
     if (this.isSyncing) return null;
     if (!this.token) {
@@ -668,9 +670,9 @@ class DmsApiService {
       const shouldFetchAll = scope === 'all';
       // When Socket.IO is connected, real-time messages and conversations are pushed over WebSocket
       const shouldFetchMessages = (scope === 'messages') || (shouldFetchAll && !isSocketActive);
-      const shouldFetchTasks = shouldFetchAll || scope === 'tasks';
+      const shouldFetchTasks = shouldFetchAll || scope === 'tasks' || scope === 'tasks_and_users';
       const shouldFetchConvs = (scope === 'conversations') || (shouldFetchAll && !isSocketActive);
-      const shouldFetchUsers = shouldFetchAll || scope === 'users';
+      const shouldFetchUsers = shouldFetchAll || scope === 'users' || scope === 'tasks_and_users';
       const shouldFetchNotifs = shouldFetchAll || scope === 'notifications';
 
       const promises: [
@@ -700,6 +702,23 @@ class DmsApiService {
       ];
 
       const [newUsers, newTasks, newConvs, newMsgs, newNotifs] = await Promise.all(promises);
+      const hasConnectionCheck =
+        shouldFetchUsers ||
+        shouldFetchTasks ||
+        shouldFetchConvs ||
+        (shouldFetchMessages && Boolean(this.activeChatId)) ||
+        shouldFetchNotifs;
+      const connected = hasConnectionCheck
+        ? (shouldFetchUsers && newUsers !== null) ||
+          (shouldFetchTasks && newTasks !== null) ||
+          (shouldFetchConvs && newConvs !== null) ||
+          (shouldFetchMessages && Boolean(this.activeChatId) && newMsgs !== null) ||
+          (shouldFetchNotifs && newNotifs !== null)
+        : this.lastReportedConnected ?? false;
+      const connectionChanged = hasConnectionCheck && this.lastReportedConnected !== connected;
+      if (hasConnectionCheck) {
+        this.lastReportedConnected = connected;
+      }
 
       let usersChanged = false;
       let tasksChanged = false;
@@ -754,13 +773,14 @@ class DmsApiService {
 
       this.lastSyncTimestamp = Date.now();
 
-      if (usersChanged || tasksChanged || convsChanged || msgsChanged || notifsChanged) {
+      if (usersChanged || tasksChanged || convsChanged || msgsChanged || notifsChanged || connectionChanged) {
         const payload: DmsSyncPayload = {
           users: usersChanged ? this.cachedUsers : undefined,
           tasks: tasksChanged ? this.cachedTasks : undefined,
           conversations: convsChanged ? this.cachedConversations : undefined,
           messages: msgsChanged ? this.cachedMessages : undefined,
           notifications: notifsChanged ? this.cachedNotifications : undefined,
+          connected,
           changed: {
             users: usersChanged,
             tasks: tasksChanged,
@@ -785,6 +805,28 @@ class DmsApiService {
       return null;
     } catch (err: any) {
       console.warn('Background sync error:', err?.message);
+      if (this.lastReportedConnected !== false) {
+        this.lastReportedConnected = false;
+        this.lastSyncTimestamp = Date.now();
+        const payload: DmsSyncPayload = {
+          connected: false,
+          changed: {
+            users: false,
+            tasks: false,
+            conversations: false,
+            messages: false,
+            notifications: false,
+          },
+          timestamp: this.lastSyncTimestamp,
+        };
+        this.syncListeners.forEach((listener) => {
+          try {
+            listener(payload);
+          } catch (listenerError) {
+            console.error('Error in DMS sync listener:', listenerError);
+          }
+        });
+      }
       return null;
     } finally {
       this.isSyncing = false;
@@ -1376,6 +1418,8 @@ class DmsApiService {
       completedDate: t.completed_date ? String(t.completed_date) : undefined,
       assigneeIds: assigneeIds.length > 0 ? assigneeIds : ['1'],
       reporterIds: reporterIds.length > 0 ? reporterIds : undefined,
+      sourceChatId: t.source_chat_id || undefined,
+      sourceMessageId: t.source_message_id || undefined,
       progress: numericProgress,
       creatorId: String(t.created_by_id || '5'),
       createdAt: t.created_at || new Date().toISOString(),
@@ -1417,8 +1461,21 @@ class DmsApiService {
    * Fetch all tasks from DMS API
    */
   async fetchTasks(): Promise<Task[]> {
-    const res = await this.request<{ success?: boolean; data: any[] }>('/tasks/list?page=1&pageSize=100');
-    const dmsTasks = res.data || [];
+    type TaskListResponse = {
+      success?: boolean;
+      data?: any[];
+      pagination?: { totalPages?: number };
+    };
+
+    const firstPage = await this.request<TaskListResponse>('/tasks/list?page=1&pageSize=100');
+    const dmsTasks = firstPage.data || [];
+    const totalPages = Math.max(1, Number(firstPage.pagination?.totalPages) || 1);
+
+    for (let page = 2; page <= totalPages; page++) {
+      const nextPage = await this.request<TaskListResponse>(`/tasks/list?page=${page}&pageSize=100`);
+      dmsTasks.push(...(nextPage.data || []));
+    }
+
     return dmsTasks.map((t: any) => this.mapDmsTaskToApp(t));
   }
 
@@ -1445,7 +1502,7 @@ class DmsApiService {
     notes?: string
   ): Promise<Task> {
     const res = await this.request<{ success?: boolean; data: any }>(`/tasks/${taskId}/progress`, {
-      method: 'PUT',
+      method: 'PATCH',
       body: JSON.stringify({
         progress: Math.max(0, Math.min(100, Math.round(progress))),
         notes: notes || '',
@@ -1531,6 +1588,8 @@ class DmsApiService {
       priority: dmsPriority,
       source: data.source || 'chattask',
       source_id: parsedSourceId,
+      source_chat_id: data.sourceChatId,
+      source_message_id: data.sourceMessageId,
       start_date: startDateFormatted || undefined,
       due_date: dueDateFormatted,
       assigned_users: assignedUsers.length > 0 ? assignedUsers : [1],
@@ -1737,7 +1796,7 @@ class DmsApiService {
    * Fetch all persistent chat conversations from ERP-Task backend.
    * PostgreSQL is the Single Source of Truth.
    */
-  async fetchConversations(userId?: string, noCache: boolean = true): Promise<Chat[]> {
+  async fetchConversations(userId?: string, noCache: boolean = true): Promise<Chat[] | null> {
     try {
       const activeUid = userId || this.currentUserId;
       let endpoint = activeUid ? `/chat/conversations?userId=${activeUid}` : '/chat/conversations';
@@ -1788,7 +1847,7 @@ class DmsApiService {
         });
     } catch (err: any) {
       console.warn('Failed to fetch conversations:', err?.message);
-      return [];
+      return null;
     }
   }
 
@@ -1906,6 +1965,13 @@ class DmsApiService {
       isEncrypted: Boolean(m.isEncrypted || m.is_encrypted),
       keyVersion: m.keyVersion || m.key_version || 1,
     };
+  }
+
+  async linkMessageToTask(messageId: string, taskId: string): Promise<void> {
+    await this.request(`/chat/messages/${messageId}/task-link`, {
+      method: 'PATCH',
+      body: JSON.stringify({ taskId }),
+    });
   }
 
   // ==========================================

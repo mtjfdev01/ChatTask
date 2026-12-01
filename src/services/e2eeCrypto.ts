@@ -16,6 +16,7 @@ export interface DecryptedMessagePayload {
   voiceDuration?: number;
   taskId?: string;
   replyTo?: QuotedMessage;
+  forwardedFrom?: string;
   isEncrypted: boolean;
   isDecrypted: boolean;
   keyVersion?: number;
@@ -730,6 +731,7 @@ class E2eeCryptoService {
       voiceDuration?: number;
       taskId?: string;
       replyTo?: QuotedMessage;
+      forwardedFrom?: string;
     }
   ): Promise<EncryptedMessageResult> {
     if (!this.isSupported()) {
@@ -763,6 +765,7 @@ class E2eeCryptoService {
       voiceDuration: payload.voiceDuration,
       taskId: payload.taskId,
       replyTo: payload.replyTo,
+      forwardedFrom: payload.forwardedFrom,
       timestamp: Date.now(),
     });
 
@@ -859,6 +862,7 @@ class E2eeCryptoService {
         voiceDuration: payload.voiceDuration,
         taskId: payload.taskId,
         replyTo: payload.replyTo,
+        forwardedFrom: payload.forwardedFrom,
         isEncrypted: true,
         isDecrypted: true,
         keyVersion: version,
@@ -906,6 +910,7 @@ class E2eeCryptoService {
             voiceDuration: decrypted.voiceDuration ?? msg.voiceDuration,
             taskId: decrypted.taskId || msg.taskId,
             replyTo: decrypted.replyTo || msg.replyTo,
+            forwardedFrom: decrypted.forwardedFrom || msg.forwardedFrom,
             isEncrypted: true,
             isDecrypted: true,
           };

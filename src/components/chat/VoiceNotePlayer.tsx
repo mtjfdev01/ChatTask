@@ -1,53 +1,82 @@
-import React, { useState, useEffect } from 'react';
+import React, { useRef, useState } from 'react';
 import { Play, Pause } from 'lucide-react';
 
 interface VoiceNotePlayerProps {
-  duration?: number; // seconds
+  src?: string;
+  duration?: number;
   isOwn?: boolean;
 }
 
 export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
-  duration = 16,
+  src,
+  duration = 0,
   isOwn = false,
 }) => {
+  const audioRef = useRef<HTMLAudioElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [actualDuration, setActualDuration] = useState(0);
+  const [playbackError, setPlaybackError] = useState(false);
 
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (isPlaying) {
-      interval = setInterval(() => {
-        setProgress((prev) => {
-          if (prev >= duration) {
-            setIsPlaying(false);
-            return 0;
-          }
-          return prev + 0.5;
-        });
-      }, 500);
+  const totalDuration = actualDuration || duration;
+
+  const togglePlay = async () => {
+    const audio = audioRef.current;
+    if (!audio || !src) return;
+
+    if (audio.paused) {
+      try {
+        setPlaybackError(false);
+        await audio.play();
+        setIsPlaying(true);
+      } catch {
+        setPlaybackError(true);
+        setIsPlaying(false);
+      }
+    } else {
+      audio.pause();
+      setIsPlaying(false);
     }
-    return () => clearInterval(interval);
-  }, [isPlaying, duration]);
-
-  const togglePlay = () => {
-    setIsPlaying(!isPlaying);
   };
 
-  // Mock bar heights for waveform
-  const bars = [35, 60, 40, 80, 95, 45, 70, 85, 30, 60, 90, 75, 50, 65, 80, 40, 70, 55, 30, 45];
-
   const formatTime = (secs: number) => {
-    const mins = Math.floor(secs / 60);
-    const remaining = Math.floor(secs % 60);
+    const safeSeconds = Number.isFinite(secs) ? secs : 0;
+    const mins = Math.floor(safeSeconds / 60);
+    const remaining = Math.floor(safeSeconds % 60);
     return `${mins}:${remaining < 10 ? '0' : ''}${remaining}`;
   };
 
+  const bars = [35, 60, 40, 80, 95, 45, 70, 85, 30, 60, 90, 75, 50, 65, 80, 40, 70, 55, 30, 45];
+
   return (
     <div className="flex items-center gap-3 py-1 min-w-[200px] max-w-[260px]">
+      {src && (
+        <audio
+          ref={audioRef}
+          src={src}
+          preload="metadata"
+          onLoadedMetadata={(event) => {
+            const audioDuration = event.currentTarget.duration;
+            if (Number.isFinite(audioDuration)) setActualDuration(audioDuration);
+          }}
+          onTimeUpdate={(event) => setProgress(event.currentTarget.currentTime)}
+          onEnded={(event) => {
+            event.currentTarget.currentTime = 0;
+            setProgress(0);
+            setIsPlaying(false);
+          }}
+          onError={() => {
+            setPlaybackError(true);
+            setIsPlaying(false);
+          }}
+          className="hidden"
+        />
+      )}
       <button
         type="button"
         onClick={togglePlay}
-        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 ${
+        disabled={!src}
+        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
           isOwn
             ? 'bg-indigo-700 text-white hover:bg-indigo-800'
             : 'bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500'
@@ -58,10 +87,9 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       </button>
 
       <div className="flex-1 flex flex-col justify-center">
-        {/* Animated Waveform */}
-        <div className="flex items-center gap-[2px] h-6">
+        <div className="flex items-center gap-[2px] h-6" aria-hidden="true">
           {bars.map((height, i) => {
-            const barProgress = (i / bars.length) * duration;
+            const barProgress = (i / bars.length) * totalDuration;
             const hasPlayed = barProgress <= progress;
 
             return (
@@ -82,10 +110,9 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
           })}
         </div>
 
-        {/* Time display */}
         <div className="flex justify-between items-center text-[10px] font-mono tabular-nums opacity-75 mt-0.5">
-          <span>{isPlaying ? formatTime(progress) : formatTime(duration)}</span>
-          <span className="text-[9px]">Voice note</span>
+          <span>{formatTime(isPlaying ? progress : totalDuration)}</span>
+          <span className="text-[9px]">{src ? (playbackError ? 'Audio unavailable' : 'Voice note') : 'Audio unavailable'}</span>
         </div>
       </div>
     </div>

@@ -77,9 +77,11 @@ interface AppStoreContextType {
       attachment?: TaskAttachment;
       voiceDuration?: number;
       taskId?: string;
+      forwardedFrom?: string;
     }
   ) => void;
   reactToMessage: (messageId: string, emoji: string) => void;
+  archiveMessage: (chatId: string, messageId: string) => void;
   highlightedMessageId: string | null;
   setHighlightedMessageId: (id: string | null) => void;
   replyMessage: QuotedMessage | null;
@@ -501,14 +503,32 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
     return {};
   });
+  const [archivedMessagesByUser, setArchivedMessagesByUser] = useState<Record<string, string[]>>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem('dmstask_archived_messages_by_user');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // Ignore invalid local archive data and start with an empty archive.
+      }
+    }
+    return {};
+  });
 
   const [hasMoreOlderMessages, setHasMoreOlderMessages] = useState<Record<string, boolean>>({});
   const [isLoadingOlderMessages, setIsLoadingOlderMessages] = useState<boolean>(false);
 
   // Backward compatibility: chatMessages for currently active chat
   const chatMessages = useMemo(() => {
-    return activeChatId ? (messagesByChatId[activeChatId] || []) : [];
-  }, [activeChatId, messagesByChatId]);
+    if (!activeChatId) return [];
+    const archivedIds = new Set(archivedMessagesByUser[String(currentUserId)] || []);
+    return (messagesByChatId[activeChatId] || []).filter(
+      (message) => !archivedIds.has(`${activeChatId}:${message.id}`)
+    );
+  }, [activeChatId, messagesByChatId, archivedMessagesByUser, currentUserId]);
 
   // Backward compatibility: flat messages array across all loaded chats
   const messages = useMemo(() => {
@@ -731,6 +751,37 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     }, 4000);
   }, []);
 
+  const archiveMessage = useCallback((chatId: string, messageId: string) => {
+    const userId = String(currentUserId);
+    if (!userId) {
+      addToast('Sign in before archiving messages.', 'warning');
+      return;
+    }
+
+    const currentIds = archivedMessagesByUser[userId] || [];
+    const archiveId = `${chatId}:${messageId}`;
+    if (currentIds.includes(archiveId)) return;
+    const next = {
+      ...archivedMessagesByUser,
+      [userId]: [...currentIds, archiveId],
+    };
+
+    try {
+      if (typeof window === 'undefined') {
+        addToast('Message archiving is only available in a browser.', 'error');
+        return;
+      }
+      localStorage.setItem('dmstask_archived_messages_by_user', JSON.stringify(next));
+    } catch (error) {
+      console.error('Failed to save archived messages on this device:', error);
+      addToast('Could not archive this message on this device.', 'error');
+      return;
+    }
+
+    setArchivedMessagesByUser(next);
+    addToast('Message archived on this device.', 'success');
+  }, [currentUserId, archivedMessagesByUser, addToast]);
+
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
@@ -818,7 +869,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setTasks(fetchedTasks);
       }
 
-      if (fetchedConversations) {
+      if (fetchedConversations !== null) {
         const uid = String(currentUserId);
         const authorizedConvs = fetchedConversations.filter((c) => {
           if (c.type === 'direct') {
@@ -878,14 +929,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
           return null;
         });
-      } else {
-        setChats([]);
-        setActiveChatIdState(null);
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('dmstask_persisted_chats');
-          localStorage.removeItem('dmstask_persisted_messages_by_chat');
-          localStorage.removeItem('dmstask_persisted_active_chat_id');
-        }
       }
 
       if (fetchedMessages && fetchedMessages.length > 0 && activeChatId) {
@@ -956,7 +999,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     // Subscribe to real-time delta updates from dmsApi
     const unsubscribe = dmsApi.startLiveSync((delta) => {
-      setIsDmsConnected(true);
+      if (typeof delta.connected === 'boolean') {
+        setIsDmsConnected(delta.connected);
+      }
       setIsLiveSyncing(true);
       setLastSyncTimestamp(delta.timestamp);
 
@@ -1785,6 +1830,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         attachment?: TaskAttachment;
         voiceDuration?: number;
         taskId?: string;
+        forwardedFrom?: string;
       }
     ) => {
       const now = new Date().toISOString();
@@ -1801,11 +1847,13 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       // Check for mentions like @Raza or @Admin
       const mentionedUserIds: string[] = [];
-      users.forEach((u) => {
-        if (text.includes(`@${u.name}`) || text.includes(`@${u.name.split(' ')[0]}`)) {
-          mentionedUserIds.push(u.id);
-        }
-      });
+      if (!options?.forwardedFrom) {
+        users.forEach((u) => {
+          if (text.includes(`@${u.name}`) || text.includes(`@${u.name.split(' ')[0]}`)) {
+            mentionedUserIds.push(u.id);
+          }
+        });
+      }
 
       // Find target chat participants for E2EE key distribution
       const targetChat = chats.find((c) => c.id === chatId);
@@ -1826,6 +1874,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         attachment: options?.attachment,
         voiceDuration: options?.voiceDuration,
         taskId: options?.taskId ? String(options.taskId) : undefined,
+        forwardedFrom: options?.forwardedFrom,
         mentions: mentionedUserIds.length > 0 ? mentionedUserIds : undefined,
         isEncrypted: true,
         isDecrypted: true,
@@ -1904,6 +1953,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           voiceDuration: options?.voiceDuration,
           taskId: options?.taskId ? String(options.taskId) : undefined,
           replyTo: options?.replyTo,
+          forwardedFrom: options?.forwardedFrom,
         })
         .then((encResult) => {
           setMessagesByChatId((prev) => ({
@@ -2098,6 +2148,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
             setMessages((prev) =>
               prev.map((m) => (m.id === data.sourceMessageId ? { ...m, linkedTaskId: newTask.id } : m))
             );
+            dmsApi.linkMessageToTask(data.sourceMessageId, newTask.id).catch((err) => {
+              console.warn('Failed to persist task link on source message:', err?.message);
+            });
           }
 
           const cardMsg: ChatMessage = {
@@ -2907,6 +2960,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         sendTypingIndicator,
         sendMessage,
         reactToMessage,
+        archiveMessage,
         highlightedMessageId,
         setHighlightedMessageId,
         replyMessage,

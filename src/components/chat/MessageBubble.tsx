@@ -10,6 +10,8 @@ import {
   Reply,
   PlusSquare,
   Copy,
+  Forward,
+  Archive,
   MoreVertical,
   Calendar,
   Sparkles,
@@ -17,6 +19,7 @@ import {
   Lock,
   ShieldAlert,
 } from 'lucide-react';
+import { ForwardMessageModal } from './ForwardMessageModal';
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -30,6 +33,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     currentUser,
     getUserById,
     reactToMessage,
+    archiveMessage,
     openCreateTaskModal,
     openTaskDrawer,
     setReplyMessage,
@@ -40,6 +44,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   } = useAppStore();
 
   const [showMenu, setShowMenu] = useState(false);
+  const [showForwardModal, setShowForwardModal] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
 
@@ -160,6 +165,18 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       type: message.type,
     });
     setShowMenu(false);
+  };
+
+  const handleArchive = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    archiveMessage(message.chatId, message.id);
+    setShowMenu(false);
+  };
+
+  const handleOpenForward = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setShowMenu(false);
+    setShowForwardModal(true);
   };
 
   const handleCreateTaskFromMessage = (e?: React.MouseEvent) => {
@@ -339,6 +356,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             </div>
 
             {/* Quoted / Reply Preview */}
+            {message.forwardedFrom && (
+              <p className="mb-1 text-[10px] italic text-slate-500 dark:text-slate-400">
+                Forwarded from {message.forwardedFrom}
+              </p>
+            )}
             {message.replyTo && (
               <div
                 className={`mb-2 p-2 rounded-lg text-xs border-l-3 ${
@@ -353,7 +375,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             )}
 
             {/* Attachment preview if present */}
-            {message.attachment && (
+            {message.attachment && message.type !== 'voice' && (
               <div onClick={(e) => e.stopPropagation()}>
                 <AttachmentPreview attachment={message.attachment} isOwn={isOwn} />
               </div>
@@ -362,7 +384,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             {/* Voice Note if present */}
             {message.type === 'voice' && (
               <div onClick={(e) => e.stopPropagation()}>
-                <VoiceNotePlayer duration={message.voiceDuration || 16} isOwn={isOwn} />
+                <VoiceNotePlayer src={message.attachment?.url} duration={message.voiceDuration} isOwn={isOwn} />
               </div>
             )}
 
@@ -541,6 +563,24 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <span>Reply</span>
               </button>
 
+              <button
+                type="button"
+                onClick={handleOpenForward}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+              >
+                <Forward className="w-4 h-4 text-slate-400" />
+                <span>Forward</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleArchive}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+              >
+                <Archive className="w-4 h-4 text-slate-400" />
+                <span>Archive for me</span>
+              </button>
+
               {/* Copy Message Action */}
               <button
                 type="button"
@@ -570,6 +610,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           )}
         </div>
       </div>
+      {showForwardModal && (
+        <ForwardMessageModal
+          message={message}
+          senderName={sender?.name || 'Unknown'}
+          onClose={() => setShowForwardModal(false)}
+        />
+      )}
     </div>
   );
 };
