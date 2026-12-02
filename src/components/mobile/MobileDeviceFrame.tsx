@@ -22,7 +22,7 @@ export const MobileDeviceFrame: React.FC<MobileDeviceFrameProps> = ({ children }
   return (
     <div className="flex-1 w-full h-full bg-slate-200/80 dark:bg-slate-950 flex flex-col items-center justify-start overflow-y-auto p-2 sm:p-4 select-none">
       {/* Top Controller Bar */}
-      <div className="w-full max-w-md mb-2 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 backdrop-blur-md flex items-center justify-between shadow-xs text-xs">
+      {/* <div className="w-full max-w-md mb-2 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-300 dark:border-slate-800 backdrop-blur-md flex items-center justify-between shadow-xs text-xs">
         <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
           <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
           <span>Mobile Touch Simulator (WhatsApp-style)</span>
@@ -45,7 +45,7 @@ export const MobileDeviceFrame: React.FC<MobileDeviceFrameProps> = ({ children }
             <span className="hidden sm:inline">Fluid</span>
           </button>
         </div>
-      </div>
+      </div> */}
 
       {/* Realistic Mobile Device Frame Chassis */}
       <div className="relative my-auto w-full max-w-[400px] h-[810px] max-h-[calc(100vh-80px)] rounded-[46px] border-[10px] border-slate-900 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col bg-white dark:bg-slate-900 ring-1 ring-black/10">
