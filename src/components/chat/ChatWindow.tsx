@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { MessageBubble } from './MessageBubble';
+import { VoiceNotePlayer } from './VoiceNotePlayer';
 import { formatLastSeen } from '../../services/dmsApi';
 import { Task, TaskAttachment } from '../../types';
 import {
@@ -17,6 +18,8 @@ import {
   Image as ImageIcon,
   CheckCircle,
   Lock,
+  Trash2,
+  Pause,
 } from 'lucide-react';
 
 export const ChatWindow: React.FC = () => {
@@ -51,8 +54,11 @@ export const ChatWindow: React.FC = () => {
   const [mentionFilter, setMentionFilter] = useState('');
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
   const [pendingAttachment, setPendingAttachment] = useState<TaskAttachment | null>(null);
-  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused'>('idle');
+  const isRecordingVoice = recordingState !== 'idle';
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [waveformLevels, setWaveformLevels] = useState<number[]>(() => Array(24).fill(20));
+  const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -65,8 +71,14 @@ export const ChatWindow: React.FC = () => {
   const recordingChunksRef = useRef<BlobPart[]>([]);
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const recordingStartedAtRef = useRef<number | null>(null);
+  const accumulatedMsRef = useRef<number>(0);
+  const recordingMimeTypeRef = useRef<string>('audio/webm');
   const recordingChatIdRef = useRef<string | null>(null);
   const recordingCancelledRef = useRef(false);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const waveformRafRef = useRef<number | null>(null);
+  const lastWaveformUpdateRef = useRef<number>(0);
 
   // Linked task and tasks associated with this chat (direct links, task cards, department channel, or participants)
   const linkedTask = activeChat?.linkedTaskId ? tasks.find((t) => t.id === activeChat.linkedTaskId) : null;
@@ -81,18 +93,22 @@ export const ChatWindow: React.FC = () => {
     scrollToBottom();
   }, [chatMessages, typingStatus]);
 
-  // Handle voice recording timer
+  // Handle voice recording timer (only advances while actively recording, pauses when paused)
   useEffect(() => {
     let interval: NodeJS.Timeout;
-    if (isRecordingVoice) {
+    if (recordingState === 'recording') {
       interval = setInterval(() => {
-        setRecordingSeconds((prev) => prev + 1);
-      }, 1000);
-    } else {
+        const activeSegmentMs = recordingStartedAtRef.current
+          ? Date.now() - recordingStartedAtRef.current
+          : 0;
+        const totalSecs = Math.floor((accumulatedMsRef.current + activeSegmentMs) / 1000);
+        setRecordingSeconds(totalSecs);
+      }, 250);
+    } else if (recordingState === 'idle') {
       setRecordingSeconds(0);
     }
     return () => clearInterval(interval);
-  }, [isRecordingVoice]);
+  }, [recordingState]);
 
   // Click outside attachment menu
   useEffect(() => {
@@ -108,12 +124,20 @@ export const ChatWindow: React.FC = () => {
   useEffect(() => {
     return () => {
       recordingCancelledRef.current = true;
-      if (mediaRecorderRef.current?.state !== 'inactive') {
-        mediaRecorderRef.current?.stop();
+      if (waveformRafRef.current) cancelAnimationFrame(waveformRafRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
       }
       recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioContextRef.current?.close().catch(() => {});
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioUrl) URL.revokeObjectURL(previewAudioUrl);
+    };
+  }, [previewAudioUrl]);
 
   if (!activeChat) {
     return (
@@ -305,9 +329,72 @@ export const ChatWindow: React.FC = () => {
     setShowMentionMenu(false);
   };
 
+  const formatRecordingTimer = (secs: number) => {
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${mins}:${rem < 10 ? '0' : ''}${rem}`;
+  };
+
+  const stopWaveformMonitor = () => {
+    if (waveformRafRef.current) {
+      cancelAnimationFrame(waveformRafRef.current);
+      waveformRafRef.current = null;
+    }
+  };
+
+  const startWaveformMonitor = (stream: MediaStream) => {
+    try {
+      stopWaveformMonitor();
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+
+      if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+        audioContextRef.current = new AudioCtx();
+      }
+      const ctx = audioContextRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+
+      if (!analyserRef.current) {
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.7;
+        source.connect(analyser);
+        analyserRef.current = analyser;
+      }
+
+      const analyser = analyserRef.current;
+      const dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+      const tick = () => {
+        const now = performance.now();
+        if (now - lastWaveformUpdateRef.current >= 75) {
+          lastWaveformUpdateRef.current = now;
+          analyser.getByteFrequencyData(dataArray);
+          // Compute average mic energy and shift into a rolling WhatsApp-style waveform
+          let sum = 0;
+          const bins = Math.min(16, dataArray.length);
+          for (let i = 0; i < bins; i += 1) sum += dataArray[i];
+          const avg = bins > 0 ? sum / bins : 0;
+          const level = Math.min(100, Math.max(16, Math.round((avg / 180) * 100)));
+          setWaveformLevels((prev) => [...prev.slice(1), level]);
+        }
+        waveformRafRef.current = requestAnimationFrame(tick);
+      };
+
+      waveformRafRef.current = requestAnimationFrame(tick);
+    } catch {
+      // Waveform visualization is optional; recording still works without AudioContext
+    }
+  };
+
   const stopVoiceRecording = (discard: boolean) => {
     if (discard) recordingCancelledRef.current = true;
-    setIsRecordingVoice(false);
+    stopWaveformMonitor();
+    setRecordingState('idle');
+    setPreviewAudioUrl(null);
 
     const chatId = recordingChatIdRef.current;
     if (chatId) sendTypingIndicator(chatId, false, 'idle');
@@ -318,6 +405,71 @@ export const ChatWindow: React.FC = () => {
     } else {
       recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
       recordingStreamRef.current = null;
+      audioContextRef.current?.close().catch(() => {});
+      audioContextRef.current = null;
+      analyserRef.current = null;
+    }
+  };
+
+  const pauseVoiceRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state !== 'recording') return;
+
+    try {
+      if (typeof recorder.requestData === 'function') {
+        recorder.requestData();
+      }
+      recorder.pause();
+    } catch {
+      // Some browsers might not support pause(); ignore gracefully
+      return;
+    }
+
+    if (recordingStartedAtRef.current) {
+      accumulatedMsRef.current += Date.now() - recordingStartedAtRef.current;
+      recordingStartedAtRef.current = null;
+    }
+
+    stopWaveformMonitor();
+    setRecordingSeconds(Math.max(1, Math.floor(accumulatedMsRef.current / 1000)));
+    setRecordingState('paused');
+
+    const chatId = recordingChatIdRef.current;
+    if (chatId) sendTypingIndicator(chatId, false, 'idle');
+
+    // Give MediaRecorder a moment to flush the requested chunk before building preview URL
+    setTimeout(() => {
+      if (recordingChunksRef.current.length > 0) {
+        const blob = new Blob(recordingChunksRef.current, {
+          type: recordingMimeTypeRef.current || 'audio/webm',
+        });
+        if (blob.size > 0) {
+          setPreviewAudioUrl(URL.createObjectURL(blob));
+        }
+      }
+    }, 80);
+  };
+
+  const resumeVoiceRecording = () => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state !== 'paused') return;
+
+    setPreviewAudioUrl(null);
+    try {
+      recorder.resume();
+    } catch {
+      return;
+    }
+
+    recordingStartedAtRef.current = Date.now();
+    setRecordingState('recording');
+    if (recordingStreamRef.current) {
+      startWaveformMonitor(recordingStreamRef.current);
+    }
+
+    const chatId = recordingChatIdRef.current;
+    if (chatId && activeChat) {
+      sendTypingIndicator(chatId, true, 'recording', activeChat.participantIds);
     }
   };
 
@@ -341,12 +493,16 @@ export const ChatWindow: React.FC = () => {
         ? new MediaRecorder(stream, { mimeType: supportedMimeType })
         : new MediaRecorder(stream);
 
+      recordingMimeTypeRef.current = recorder.mimeType || supportedMimeType || 'audio/webm';
       recordingStreamRef.current = stream;
       mediaRecorderRef.current = recorder;
       recordingChunksRef.current = [];
+      accumulatedMsRef.current = 0;
       recordingStartedAtRef.current = Date.now();
       recordingChatIdRef.current = activeChat.id;
       recordingCancelledRef.current = false;
+      setWaveformLevels(Array(24).fill(20));
+      setPreviewAudioUrl(null);
 
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) recordingChunksRef.current.push(event.data);
@@ -354,8 +510,10 @@ export const ChatWindow: React.FC = () => {
 
       recorder.onerror = () => {
         recordingCancelledRef.current = true;
+        stopWaveformMonitor();
         addToast('Recording failed. Please check microphone permissions and try again.', 'error');
-        setIsRecordingVoice(false);
+        setRecordingState('idle');
+        setPreviewAudioUrl(null);
         const chatId = recordingChatIdRef.current;
         if (chatId) sendTypingIndicator(chatId, false, 'idle');
       };
@@ -363,18 +521,24 @@ export const ChatWindow: React.FC = () => {
       recorder.onstop = () => {
         const chunks = recordingChunksRef.current;
         recordingChunksRef.current = [];
-        const mimeType = recorder.mimeType || supportedMimeType || 'audio/webm';
-        const duration = Math.max(
-          1,
-          Math.round((Date.now() - (recordingStartedAtRef.current || Date.now())) / 1000)
-        );
+        const mimeType = recorder.mimeType || recordingMimeTypeRef.current || 'audio/webm';
+        const activeSegmentMs = recordingStartedAtRef.current
+          ? Date.now() - recordingStartedAtRef.current
+          : 0;
+        const totalMs = accumulatedMsRef.current + activeSegmentMs;
+        const duration = Math.max(1, Math.round(totalMs / 1000));
         const chatId = recordingChatIdRef.current;
 
+        stopWaveformMonitor();
         recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
         recordingStreamRef.current = null;
         mediaRecorderRef.current = null;
         recordingStartedAtRef.current = null;
+        accumulatedMsRef.current = 0;
         recordingChatIdRef.current = null;
+        audioContextRef.current?.close().catch(() => {});
+        audioContextRef.current = null;
+        analyserRef.current = null;
 
         if (recordingCancelledRef.current) return;
         if (!chatId || chunks.length === 0) {
@@ -410,20 +574,28 @@ export const ChatWindow: React.FC = () => {
         reader.readAsDataURL(audioBlob);
       };
 
-      recorder.start();
+      // Use 200ms timeslice so chunks are continuously flushed for pause-preview and reliable stop
+      recorder.start(200);
       setRecordingSeconds(0);
-      setIsRecordingVoice(true);
+      setRecordingState('recording');
+      startWaveformMonitor(stream);
       sendTypingIndicator(activeChat.id, true, 'recording', activeChat.participantIds);
     } catch (error) {
+      stopWaveformMonitor();
       stream?.getTracks().forEach((track) => track.stop());
       recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
       recordingStreamRef.current = null;
       mediaRecorderRef.current = null;
       recordingChatIdRef.current = null;
       recordingStartedAtRef.current = null;
+      accumulatedMsRef.current = 0;
+      audioContextRef.current?.close().catch(() => {});
+      audioContextRef.current = null;
+      analyserRef.current = null;
       const chatId = activeChat.id;
       sendTypingIndicator(chatId, false, 'idle');
-      setIsRecordingVoice(false);
+      setRecordingState('idle');
+      setPreviewAudioUrl(null);
       console.error('Could not start voice recording:', error);
       addToast('Could not access the microphone. Check microphone permissions and try again.', 'error');
     }
@@ -779,26 +951,81 @@ export const ChatWindow: React.FC = () => {
             Only channel administrators can post announcements.
           </div>
         ) : isRecordingVoice ? (
-          <div className="flex items-center justify-between p-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800">
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-rose-600 animate-ping" />
-              <span className="text-xs font-semibold text-rose-700 dark:text-rose-300">
-                Recording audio note... {recordingSeconds}s
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700">
+            {/* Discard / Trash */}
+            <button
+              type="button"
+              onClick={cancelRecordingVoice}
+              className="p-2 rounded-full text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:text-slate-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/50 transition-colors shrink-0"
+              title="Discard voice note"
+              aria-label="Discard voice note"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+
+            {/* Center: Live waveform + timer when recording, OR preview player when paused */}
+            {recordingState === 'recording' ? (
+              <div className="flex-1 flex items-center gap-3 min-w-0 px-1">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                  <span className="text-xs font-mono font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                    {formatRecordingTimer(recordingSeconds)}
+                  </span>
+                </div>
+                <div className="flex-1 flex items-center gap-[2.5px] h-7 overflow-hidden" aria-hidden="true">
+                  {waveformLevels.map((lvl, idx) => (
+                    <div
+                      key={idx}
+                      style={{ height: `${lvl}%` }}
+                      className="flex-1 min-w-[2.5px] max-w-[4px] rounded-full bg-rose-500/80 dark:bg-rose-400/80 transition-all duration-75"
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 flex items-center gap-2 min-w-0">
+                {previewAudioUrl ? (
+                  <VoiceNotePlayer src={previewAudioUrl} duration={recordingSeconds} />
+                ) : (
+                  <span className="text-xs font-mono font-semibold tabular-nums text-slate-600 dark:text-slate-300 px-2">
+                    Paused · {formatRecordingTimer(recordingSeconds)}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Right controls: Pause/Resume + Send */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {recordingState === 'recording' ? (
+                <button
+                  type="button"
+                  onClick={pauseVoiceRecording}
+                  className="p-2 rounded-full border border-rose-300 dark:border-rose-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+                  title="Pause recording"
+                  aria-label="Pause recording"
+                >
+                  <Pause className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={resumeVoiceRecording}
+                  className="p-2 rounded-full border border-rose-300 dark:border-rose-700 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+                  title="Resume recording"
+                  aria-label="Resume recording"
+                >
+                  <Mic className="w-4 h-4" />
+                </button>
+              )}
+
               <button
-                onClick={cancelRecordingVoice}
-                className="px-2 py-1 text-xs text-slate-600 hover:text-slate-800 dark:text-slate-400"
-              >
-                Cancel
-              </button>
-              <button
+                type="button"
                 onClick={handleSendVoiceNote}
-                className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1"
+                className="p-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-transform active:scale-95 flex items-center justify-center"
+                title="Send voice note"
+                aria-label="Send voice note"
               >
-                <Send className="w-3.5 h-3.5" />
-                <span>Send</span>
+                <Send className="w-4 h-4" />
               </button>
             </div>
           </div>
