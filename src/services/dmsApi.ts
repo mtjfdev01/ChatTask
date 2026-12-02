@@ -1923,11 +1923,37 @@ class DmsApiService {
         reactions: m.reactions || [],
         isEncrypted: Boolean(m.isEncrypted || m.is_encrypted),
         keyVersion: m.keyVersion || m.key_version || 1,
+        deletedFor: Array.isArray(m.deletedFor) ? m.deletedFor.map(String) : [],
+        deletedForEveryone: Boolean(m.deletedForEveryone || m.isDeleted),
+        isDeleted: Boolean(m.isDeleted || m.deletedForEveryone),
+        deletedAt: m.deletedAt || undefined,
+        deletedBy: m.deletedBy ? String(m.deletedBy) : undefined,
       }));
     } catch (err: any) {
       console.warn('Failed to fetch messages from DMS:', err?.message);
       return [];
     }
+  }
+
+  /**
+   * Soft-delete / archive a chat message ("for_me" or "for_everyone") in PostgreSQL
+   */
+  async deleteChatMessage(
+    messageId: string,
+    mode: 'for_me' | 'for_everyone',
+    userId?: string
+  ): Promise<{ success: boolean; mode: 'for_me' | 'for_everyone'; message?: any }> {
+    const res = await this.request<{ success?: boolean; data: any }>(
+      `/chat/messages/${encodeURIComponent(messageId)}/delete`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          mode,
+          userId: userId || this.currentUserId,
+        }),
+      }
+    );
+    return res.data || { success: true, mode };
   }
 
   /**

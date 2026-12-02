@@ -81,6 +81,7 @@ interface AppStoreContextType {
     }
   ) => void;
   reactToMessage: (messageId: string, emoji: string) => void;
+  deleteMessage: (chatId: string, messageId: string, mode: 'for_me' | 'for_everyone') => Promise<void>;
   archiveMessage: (chatId: string, messageId: string) => void;
   highlightedMessageId: string | null;
   setHighlightedMessageId: (id: string | null) => void;
@@ -751,36 +752,118 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     }, 4000);
   }, []);
 
-  const archiveMessage = useCallback((chatId: string, messageId: string) => {
-    const userId = String(currentUserId);
-    if (!userId) {
-      addToast('Sign in before archiving messages.', 'warning');
-      return;
-    }
-
-    const currentIds = archivedMessagesByUser[userId] || [];
-    const archiveId = `${chatId}:${messageId}`;
-    if (currentIds.includes(archiveId)) return;
-    const next = {
-      ...archivedMessagesByUser,
-      [userId]: [...currentIds, archiveId],
-    };
-
-    try {
-      if (typeof window === 'undefined') {
-        addToast('Message archiving is only available in a browser.', 'error');
+  const deleteMessage = useCallback(
+    async (chatId: string, messageId: string, mode: 'for_me' | 'for_everyone') => {
+      const userId = String(currentUserId || currentUser?.id || '');
+      if (!userId) {
+        addToast('Sign in before deleting messages.', 'warning');
         return;
       }
-      localStorage.setItem('dmstask_archived_messages_by_user', JSON.stringify(next));
-    } catch (error) {
-      console.error('Failed to save archived messages on this device:', error);
-      addToast('Could not archive this message on this device.', 'error');
-      return;
-    }
 
-    setArchivedMessagesByUser(next);
-    addToast('Message archived on this device.', 'success');
-  }, [currentUserId, archivedMessagesByUser, addToast]);
+      if (mode === 'for_me') {
+        // Optimistically remove from current user's view and record local archive fallback
+        const currentIds = archivedMessagesByUser[userId] || [];
+        const archiveId = `${chatId}:${messageId}`;
+        if (!currentIds.includes(archiveId)) {
+          const next = {
+            ...archivedMessagesByUser,
+            [userId]: [...currentIds, archiveId],
+          };
+          try {
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('dmstask_archived_messages_by_user', JSON.stringify(next));
+            }
+            setArchivedMessagesByUser(next);
+          } catch {
+            // Ignore localStorage quota errors; PostgreSQL persists deleted_for
+          }
+        }
+
+        setMessagesByChatId((prev) => ({
+          ...prev,
+          [chatId]: (prev[chatId] || []).filter((m) => m.id !== messageId),
+        }));
+
+        try {
+          await dmsApi.deleteChatMessage(messageId, 'for_me', userId);
+          addToast('Message deleted for you.', 'success');
+        } catch (err: any) {
+          console.error('Failed to delete message for me:', err?.message);
+          addToast(err?.message || 'Could not delete message.', 'error');
+        }
+        return;
+      }
+
+      // mode === 'for_everyone'
+      const previousList = messagesByChatId[chatId] || [];
+      const targetMsg = previousList.find((m) => m.id === messageId);
+      const nowIso = new Date().toISOString();
+
+      setMessagesByChatId((prev) => ({
+        ...prev,
+        [chatId]: (prev[chatId] || []).map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                text: 'This message was deleted',
+                type: 'text',
+                attachment: undefined,
+                voiceDuration: undefined,
+                reactions: [],
+                replyTo: undefined,
+                deletedForEveryone: true,
+                isDeleted: true,
+                deletedAt: nowIso,
+                deletedBy: userId,
+                isEncrypted: false,
+              }
+            : m
+        ),
+      }));
+
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== chatId || !c.lastMessage) return c;
+          if (
+            targetMsg &&
+            c.lastMessage.senderId === targetMsg.senderId &&
+            c.lastMessage.timestamp === targetMsg.timestamp
+          ) {
+            return {
+              ...c,
+              lastMessage: {
+                ...c.lastMessage,
+                text: 'This message was deleted',
+                type: 'text',
+              },
+            };
+          }
+          return c;
+        })
+      );
+
+      try {
+        await dmsApi.deleteChatMessage(messageId, 'for_everyone', userId);
+        addToast('Message deleted for everyone.', 'success');
+      } catch (err: any) {
+        console.error('Failed to delete message for everyone:', err?.message);
+        // Rollback optimistic update on failure (e.g. >48h window)
+        setMessagesByChatId((prev) => ({
+          ...prev,
+          [chatId]: previousList,
+        }));
+        addToast(err?.message || 'Could not delete message for everyone.', 'error');
+      }
+    },
+    [currentUserId, currentUser?.id, archivedMessagesByUser, messagesByChatId, addToast]
+  );
+
+  const archiveMessage = useCallback(
+    (chatId: string, messageId: string) => {
+      void deleteMessage(chatId, messageId, 'for_me');
+    },
+    [deleteMessage]
+  );
 
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -1601,6 +1684,73 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     // Request presence snapshot upon socket listener attachment
     chatSocket.requestPresenceSync();
 
+    // 5. Message Deleted (Real-time sync for "Delete for Me" & "Delete for Everyone")
+    unsubs.push(
+      chatSocket.on('message_deleted', (payload: any) => {
+        if (!payload?.messageId || !payload?.chatId) return;
+        const { messageId, chatId: targetChatId, mode, userId: actorId, deletedAt, deletedBy } = payload;
+
+        if (mode === 'for_me') {
+          if (String(actorId) !== String(currentUserId)) return;
+          setMessagesByChatId((prev) => ({
+            ...prev,
+            [targetChatId]: (prev[targetChatId] || []).filter((m) => m.id !== messageId),
+          }));
+          return;
+        }
+
+        if (mode === 'for_everyone') {
+          let deletedTarget: ChatMessage | undefined;
+          setMessagesByChatId((prev) => {
+            const list = prev[targetChatId] || [];
+            deletedTarget = list.find((m) => m.id === messageId);
+            return {
+              ...prev,
+              [targetChatId]: list.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      text: 'This message was deleted',
+                      type: 'text',
+                      attachment: undefined,
+                      voiceDuration: undefined,
+                      reactions: [],
+                      replyTo: undefined,
+                      deletedForEveryone: true,
+                      isDeleted: true,
+                      deletedAt: deletedAt || new Date().toISOString(),
+                      deletedBy: deletedBy ? String(deletedBy) : undefined,
+                      isEncrypted: false,
+                    }
+                  : m
+              ),
+            };
+          });
+
+          setChats((prev) =>
+            prev.map((c) => {
+              if (c.id !== targetChatId || !c.lastMessage) return c;
+              if (
+                deletedTarget &&
+                c.lastMessage.senderId === deletedTarget.senderId &&
+                c.lastMessage.timestamp === deletedTarget.timestamp
+              ) {
+                return {
+                  ...c,
+                  lastMessage: {
+                    ...c.lastMessage,
+                    text: 'This message was deleted',
+                    type: 'text',
+                  },
+                };
+              }
+              return c;
+            })
+          );
+        }
+      })
+    );
+
     return () => {
       unsubs.forEach((fn) => fn());
       typingTimeoutsRef.current.forEach((t) => clearTimeout(t));
@@ -1857,9 +2007,14 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       // Find target chat participants for E2EE key distribution
       const targetChat = chats.find((c) => c.id === chatId);
+      const derivedDmParticipants = chatId.startsWith('dm_')
+        ? chatId.slice(3).split('_').filter(Boolean)
+        : [];
       const isDraftChat = Boolean(targetChat?.isDraft || (!targetChat?.lastMessage && targetChat?.type !== 'channel'));
       const participantIds = targetChat?.participantIds && targetChat.participantIds.length > 0
         ? targetChat.participantIds
+        : derivedDmParticipants.length > 0
+        ? derivedDmParticipants
         : [currentUser.id];
 
       const newMsg: ChatMessage = {
@@ -1895,29 +2050,50 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         status: 'sent' as const,
       };
 
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === chatId
-            ? {
-                ...c,
-                isDraft: false,
-                lastMessage: lastMsgSummary,
+      setChats((prev) => {
+        const exists = prev.some((c) => c.id === chatId);
+        if (exists) {
+          return prev.map((c) => {
+            if (c.id !== chatId) return c;
+            const nextUnread: Record<string, number> = { ...(c.unreadCounts || {}) };
+            for (const pid of c.participantIds || participantIds) {
+              if (String(pid) !== String(currentUser.id)) {
+                nextUnread[String(pid)] = Number(nextUnread[String(pid)] ?? 0) + 1;
               }
-            : c
-        )
-      );
-
-      // If this conversation was a local draft, persist the activated conversation to the backend
-      if (isDraftChat && targetChat) {
-        const activatedChat: Chat = {
-          ...targetChat,
-          isDraft: false,
-          lastMessage: lastMsgSummary,
-        };
-        dmsApi.saveConversation(activatedChat).catch((err) => {
-          console.warn('Failed to persist newly activated conversation to backend:', err?.message);
-        });
-      }
+            }
+            return {
+              ...c,
+              isDraft: false,
+              lastMessage: lastMsgSummary,
+              unreadCounts: nextUnread,
+            };
+          });
+        }
+        if (derivedDmParticipants.length >= 2) {
+          const otherId = derivedDmParticipants.find((id) => String(id) !== String(currentUser.id)) || derivedDmParticipants[0];
+          const otherUser = users.find((u) => String(u.id) === String(otherId));
+          const initialUnread: Record<string, number> = {};
+          for (const pid of derivedDmParticipants) {
+            if (String(pid) !== String(currentUser.id)) {
+              initialUnread[String(pid)] = 1;
+            }
+          }
+          const createdDirectChat: Chat = {
+            id: chatId,
+            name: otherUser?.name || 'Direct Chat',
+            type: 'direct',
+            avatarBg: otherUser?.avatarBg || 'bg-indigo-600',
+            participantIds: derivedDmParticipants,
+            adminIds: [String(currentUser.id)],
+            department: otherUser?.department || currentUser.department,
+            unreadCounts: initialUnread,
+            isDraft: false,
+            lastMessage: lastMsgSummary,
+          };
+          return [createdDirectChat, ...prev];
+        }
+        return prev;
+      });
 
       // Create mention notifications
       mentionedUserIds.forEach((mentionedId) => {
@@ -2960,6 +3136,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         sendTypingIndicator,
         sendMessage,
         reactToMessage,
+        deleteMessage,
         archiveMessage,
         highlightedMessageId,
         setHighlightedMessageId,

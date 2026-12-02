@@ -116,7 +116,7 @@ export const TopBar: React.FC = () => {
       {/* Zone 2: Device Mode Switcher, DMS Sync & Persona */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         {/* Device Mode Switcher */}
-        <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs">
+        {/* <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs">
           <button
             onClick={() => setDeviceView('mobile')}
             className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
@@ -153,16 +153,16 @@ export const TopBar: React.FC = () => {
             <Maximize2 className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Auto</span>
           </button>
-        </div>
+        </div> */}
 
         {/* Quick Task CTA */}
-        <button
+        {/* <button
           onClick={() => openCreateTaskModal({ sourceChatId: activeChatId || undefined })}
           className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors shrink-0 cursor-pointer"
         >
           <PlusCircle className="w-3.5 h-3.5" />
           <span>New Task</span>
-        </button>
+        </button> */}
 
         {/* Theme Toggle */}
         <button

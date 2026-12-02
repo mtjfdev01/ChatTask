@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChatMessage } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
-import { ArrowRight, Check, Search, X } from 'lucide-react';
+import { ArrowRight, Check, Search, Users, X } from 'lucide-react';
 
 interface ForwardMessageModalProps {
   message: ChatMessage;
@@ -10,37 +10,125 @@ interface ForwardMessageModalProps {
   onClose: () => void;
 }
 
+interface ForwardTarget {
+  id: string;
+  name: string;
+  subtitle: string;
+  avatarText: string;
+  avatarBg: string;
+  kind: 'chat' | 'user';
+}
+
 export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
   message,
   senderName,
   onClose,
 }) => {
-  const { chats, currentUser, sendMessage } = useAppStore();
+  const { chats, users, currentUser, sendMessage, addToast } = useAppStore();
   const [query, setQuery] = useState('');
-  const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
+  const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
 
-  const availableChats = useMemo(
-    () =>
-      chats.filter(
-        (chat) =>
-          chat.id !== message.chatId &&
-          !chat.isDraft &&
-          (chat.participantIds?.map(String).includes(String(currentUser.id)) ||
-            chat.adminIds?.map(String).includes(String(currentUser.id)) ||
-            (chat.type === 'channel' && (!chat.participantIds || chat.participantIds.length === 0)))
-      ),
-    [chats, currentUser.id, message.chatId]
-  );
+  const forwardTargets = useMemo<ForwardTarget[]>(() => {
+    const myId = String(currentUser.id);
+    const targets: ForwardTarget[] = [];
+    const coveredDmUserIds = new Set<string>();
 
-  const filteredChats = availableChats.filter((chat) => chat.name.toLowerCase().includes(query.toLowerCase()));
+    // 1. Existing active conversations (excluding current chat and local drafts)
+    const activeChats = chats.filter(
+      (chat) =>
+        chat.id !== message.chatId &&
+        !chat.isDraft &&
+        (chat.participantIds?.map(String).includes(myId) ||
+          chat.adminIds?.map(String).includes(myId) ||
+          (chat.type === 'channel' && (!chat.participantIds || chat.participantIds.length === 0)))
+    );
+
+    for (const chat of activeChats) {
+      let displayName = chat.name;
+      let subtitle: string = chat.type;
+      let avatarBg = chat.avatarBg || 'bg-emerald-600';
+
+      if (chat.type === 'direct') {
+        const otherId = (chat.participantIds || []).map(String).find((id) => id !== myId);
+        if (otherId) {
+          coveredDmUserIds.add(otherId);
+          const otherUser = users.find((u) => String(u.id) === otherId);
+          if (otherUser) {
+            displayName = otherUser.name;
+            subtitle = otherUser.designation || otherUser.department || 'Direct';
+            avatarBg = otherUser.avatarBg || avatarBg;
+          }
+        }
+      } else if (chat.type === 'group') {
+        subtitle = `Group · ${(chat.participantIds || []).length} members`;
+      } else if (chat.type === 'channel') {
+        subtitle = chat.department ? `${chat.department} Channel` : 'Channel';
+      }
+
+      targets.push({
+        id: chat.id,
+        name: displayName,
+        subtitle,
+        avatarText: (displayName || 'C').slice(0, 2).toUpperCase(),
+        avatarBg,
+        kind: 'chat',
+      });
+    }
+
+    // 2. All other team members who don't yet have an active direct conversation
+    for (const u of users) {
+      const uid = String(u.id);
+      if (uid === myId) continue;
+      if (coveredDmUserIds.has(uid)) continue;
+
+      const sortedPair = [myId, uid].sort();
+      const dmChatId = `dm_${sortedPair[0]}_${sortedPair[1]}`;
+      if (dmChatId === message.chatId) continue;
+
+      targets.push({
+        id: dmChatId,
+        name: u.name,
+        subtitle: [u.designation, u.department].filter(Boolean).join(' · ') || 'Team Member',
+        avatarText: u.avatar || u.name.slice(0, 2).toUpperCase(),
+        avatarBg: u.avatarBg || 'bg-indigo-600',
+        kind: 'user',
+      });
+    }
+
+    return targets;
+  }, [chats, users, currentUser.id, message.chatId]);
+
+  const filteredTargets = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return forwardTargets;
+    return forwardTargets.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.subtitle.toLowerCase().includes(q)
+    );
+  }, [forwardTargets, query]);
+
+  const toggleTarget = (id: string) => {
+    setSelectedTargetIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
 
   const handleForward = () => {
-    if (!selectedChatId) return;
-    sendMessage(selectedChatId, message.text, {
-      attachment: message.attachment,
-      voiceDuration: message.voiceDuration,
-      forwardedFrom: senderName,
-    });
+    if (selectedTargetIds.length === 0) return;
+    for (const targetChatId of selectedTargetIds) {
+      sendMessage(targetChatId, message.text, {
+        attachment: message.attachment,
+        voiceDuration: message.voiceDuration,
+        forwardedFrom: senderName,
+      });
+    }
+    addToast(
+      selectedTargetIds.length === 1
+        ? 'Message forwarded.'
+        : `Message forwarded to ${selectedTargetIds.length} chats.`,
+      'success'
+    );
     onClose();
   };
 
@@ -74,35 +162,56 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search conversations"
+              placeholder="Search users, groups, or channels..."
               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 py-2 pl-9 pr-3 text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-emerald-500"
               autoFocus
             />
           </div>
         </div>
 
-        <div className="min-h-24 flex-1 overflow-y-auto px-4 pb-3">
-          {filteredChats.length === 0 ? (
-            <p className="p-4 text-center text-xs text-slate-500">No other conversations available.</p>
+        <div className="min-h-24 flex-1 overflow-y-auto px-4 pb-3 space-y-0.5">
+          {filteredTargets.length === 0 ? (
+            <p className="p-4 text-center text-xs text-slate-500">No matching users or conversations found.</p>
           ) : (
-            filteredChats.map((chat) => {
-              const isSelected = selectedChatId === chat.id;
+            filteredTargets.map((target) => {
+              const isSelected = selectedTargetIds.includes(target.id);
               return (
                 <button
                   type="button"
-                  key={chat.id}
-                  onClick={() => setSelectedChatId(chat.id)}
+                  key={target.id}
+                  onClick={() => toggleTarget(target.id)}
                   className={`w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
                     isSelected
                       ? 'bg-emerald-50 dark:bg-emerald-950/40'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-semibold text-slate-900 dark:text-slate-100">{chat.name}</span>
-                    <span className="block text-[10px] text-slate-500 capitalize">{chat.type}</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-8 h-8 rounded-full flex items-center justify-center text-[11px] font-bold text-white shrink-0 ${target.avatarBg}`}
+                    >
+                      {target.kind === 'chat' && target.subtitle.startsWith('Group') ? (
+                        <Users className="w-4 h-4" />
+                      ) : (
+                        target.avatarText
+                      )}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {target.name}
+                      </span>
+                      <span className="block truncate text-[10px] text-slate-500 capitalize">
+                        {target.subtitle}
+                      </span>
+                    </span>
                   </span>
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center border ${isSelected ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 dark:border-slate-600'}`}>
+                  <span
+                    className={`w-5 h-5 rounded-full flex items-center justify-center border shrink-0 ${
+                      isSelected
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
                     {isSelected && <Check className="w-3.5 h-3.5" />}
                   </span>
                 </button>
@@ -111,18 +220,27 @@ export const ForwardMessageModal: React.FC<ForwardMessageModalProps> = ({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 p-4 border-t border-slate-200 dark:border-slate-800">
-          <button type="button" onClick={onClose} className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleForward}
-            disabled={!selectedChatId}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
-          >
-            Forward <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+        <div className="flex items-center justify-between gap-2 p-4 border-t border-slate-200 dark:border-slate-800">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            {selectedTargetIds.length > 0 ? `${selectedTargetIds.length} selected` : 'Select recipients'}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleForward}
+              disabled={selectedTargetIds.length === 0}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              Forward <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

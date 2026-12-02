@@ -1,3 +1,12 @@
 @import "tailwindcss";
 
 @variant dark (&:where(.dark, .dark *));
+
+/* Crisp native color emoji rendering (WhatsApp-style, avoids monochrome/outline fallbacks) */
+.emoji-glyph {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1;
+  font-variant-emoji: emoji;
+}

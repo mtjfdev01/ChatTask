@@ -422,8 +422,14 @@ export const ChatList: React.FC = () => {
                                     Object.keys(latestMsg.readBy).some((uid) => String(uid) !== String(currentUser.id)))
                                 ) ||
                                 (chat.type === 'direct' &&
+                                  chat.lastMessage?.status !== 'sent' &&
                                   otherParticipants.length > 0 &&
-                                  otherParticipants.every((pid) => Number(chat.unreadCounts?.[pid] ?? 0) === 0));
+                                  otherParticipants.every(
+                                    (pid) =>
+                                      chat.unreadCounts != null &&
+                                      Object.prototype.hasOwnProperty.call(chat.unreadCounts, pid) &&
+                                      Number(chat.unreadCounts[pid]) === 0
+                                  ));
 
                               const isDelivered =
                                 isRead ||

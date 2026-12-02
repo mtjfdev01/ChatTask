@@ -890,6 +890,18 @@ class E2eeCryptoService {
 
     return Promise.all(
       messages.map(async (msg): Promise<ChatMessage> => {
+        if (msg.deletedForEveryone || msg.isDeleted) {
+          return {
+            ...msg,
+            text: 'This message was deleted',
+            attachment: undefined,
+            voiceDuration: undefined,
+            reactions: [],
+            replyTo: undefined,
+            isEncrypted: false,
+            isDecrypted: true,
+          };
+        }
         const textToDecrypt = (msg.rawCiphertext && !msg.isDecrypted) ? msg.rawCiphertext : msg.text;
         if (!textToDecrypt || !textToDecrypt.startsWith('e2ee:v1:')) {
           return msg;

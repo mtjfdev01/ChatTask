@@ -180,6 +180,11 @@ export interface ChatMessage {
   readAt?: string;
   readBy?: Record<string, string>;
   deliveredTo?: Record<string, string>;
+  deletedFor?: string[];
+  deletedForEveryone?: boolean;
+  isDeleted?: boolean;
+  deletedAt?: string;
+  deletedBy?: string;
 }
 
 export type ChatType = 'direct' | 'group' | 'channel' | 'announcement';

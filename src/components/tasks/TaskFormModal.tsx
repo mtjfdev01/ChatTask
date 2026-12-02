@@ -802,9 +802,7 @@ export const TaskFormModal: React.FC = () => {
   const [assignedUsers, setAssignedUsers] = useState<any[]>([]);
   const [assignedUserDepartments, setAssignedUserDepartments] = useState<Record<string, string>>({});
   const [approverUsers, setApproverUsers] = useState<any[]>([]);
-  const [movItems, setMovItems] = useState<Array<{ text: string; user_id: string | number | null }>>([
-    { text: '', user_id: null },
-  ]);
+  const [movItems, setMovItems] = useState<Array<{ text: string; user_id: string | number | null }>>([]);
   const [pendingAttachments, setPendingAttachments] = useState<
     Array<{ id: string; name: string; file: File }>
   >([]);
@@ -909,7 +907,7 @@ export const TaskFormModal: React.FC = () => {
             }))
           );
         } else {
-          setMovItems([{ text: '', user_id: null }]);
+          setMovItems([]);
         }
       } else {
         setForm({
@@ -918,7 +916,7 @@ export const TaskFormModal: React.FC = () => {
           due_date: defaultDueDate,
         });
         setAssignedUsers([currentUser]);
-        setMovItems([{ text: '', user_id: null }]);
+        setMovItems([]);
       }
 
       setPendingAttachments([]);
@@ -1138,7 +1136,7 @@ export const TaskFormModal: React.FC = () => {
     setAssignedUsers([currentUser]);
     setAssignedUserDepartments({});
     setApproverUsers([]);
-    setMovItems([{ text: '', user_id: null }]);
+    setMovItems([]);
     setPendingAttachments([]);
     setTimeout(() => titleRef.current?.focus(), 50);
   };
@@ -1238,21 +1236,27 @@ export const TaskFormModal: React.FC = () => {
             : undefined,
         approvalRequiredUserIds:
           approverUsers.length > 0 ? approverUsers.map((u) => parseInt(String(u.id), 10)) : undefined,
-        movChecklist: movItemsClean.map((item) => ({
-          text: item.text,
-          checked: false,
-          checked_by_id: null,
-          checked_at: null,
-        })),
-        movAssignments: movItemsClean.map((item, index) => ({
-          mov_index: index,
-          user_id:
-            assignedUsers.length === 1
-              ? parseInt(String(assignedUsers[0].id), 10)
-              : item.user_id
-              ? parseInt(String(item.user_id), 10)
-              : null,
-        })),
+        movChecklist:
+          movItemsClean.length > 0
+            ? movItemsClean.map((item) => ({
+                text: item.text,
+                checked: false,
+                checked_by_id: null,
+                checked_at: null,
+              }))
+            : undefined,
+        movAssignments:
+          movItemsClean.length > 0
+            ? movItemsClean.map((item, index) => ({
+                mov_index: index,
+                user_id:
+                  assignedUsers.length === 1
+                    ? parseInt(String(assignedUsers[0].id), 10)
+                    : item.user_id
+                    ? parseInt(String(item.user_id), 10)
+                    : null,
+              }))
+            : undefined,
         assignedUsersMeta: assignedUsers.map((u) => ({
           user_id: parseInt(String(u.id), 10),
           department:
@@ -1635,10 +1639,10 @@ export const TaskFormModal: React.FC = () => {
               </div>
             )}
 
-            {/* Done When Section (Means of Verification / MOV) */}
+            {/* Done When Section (Means of Verification / MOV - Optional) */}
             <div className="done-when-section">
               <div className="done-when-header">
-                Done when... <span>Means of verification the assignee must tick off</span>
+                Done when... <span>Optional means of verification for the assignee</span>
               </div>
 
               {movItems.map((item, index) => (
@@ -1658,22 +1662,20 @@ export const TaskFormModal: React.FC = () => {
                       disabled={submitting}
                     />
                   )}
-                  {movItems.length > 1 && (
-                    <button
-                      type="button"
-                      className="done-when-remove-btn"
-                      onClick={() => handleMovRemove(index)}
-                      title="Remove"
-                      aria-label="Remove condition"
-                    >
-                      ✕
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="done-when-remove-btn"
+                    onClick={() => handleMovRemove(index)}
+                    title="Remove"
+                    aria-label="Remove condition"
+                  >
+                    ✕
+                  </button>
                 </div>
               ))}
 
               <button type="button" className="done-when-add-btn" onClick={handleMovAdd}>
-                <Plus className="w-4 h-4" /> Add condition
+                <Plus className="w-4 h-4" /> Add condition (optional)
               </button>
             </div>
 

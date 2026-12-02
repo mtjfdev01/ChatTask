@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { MessageBubble } from './MessageBubble';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
+import { EmojiPicker } from './EmojiPicker';
 import { formatLastSeen } from '../../services/dmsApi';
 import { Task, TaskAttachment } from '../../types';
 import {
@@ -53,6 +54,7 @@ export const ChatWindow: React.FC = () => {
   const [showMentionMenu, setShowMentionMenu] = useState(false);
   const [mentionFilter, setMentionFilter] = useState('');
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [pendingAttachment, setPendingAttachment] = useState<TaskAttachment | null>(null);
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const isRecordingVoice = recordingState !== 'idle';
@@ -63,6 +65,7 @@ export const ChatWindow: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
+  const emojiPickerRef = useRef<HTMLDivElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const docInputRef = useRef<HTMLInputElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -115,6 +118,9 @@ export const ChatWindow: React.FC = () => {
     const handleClickOutside = (e: MouseEvent) => {
       if (attachmentMenuRef.current && !attachmentMenuRef.current.contains(e.target as Node)) {
         setShowAttachmentMenu(false);
+      }
+      if (emojiPickerRef.current && !emojiPickerRef.current.contains(e.target as Node)) {
+        setShowEmojiPicker(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -1096,6 +1102,45 @@ export const ChatWindow: React.FC = () => {
                     <FileText className="w-4 h-4 text-indigo-500" />
                     <span className="font-medium">Attach Document</span>
                   </button>
+                </div>
+              )}
+            </div>
+
+            {/* Emoji Picker Button (WhatsApp-style) */}
+            <div className="relative" ref={emojiPickerRef}>
+              <button
+                type="button"
+                onClick={() => setShowEmojiPicker((prev) => !prev)}
+                className={`p-2 rounded-xl transition-colors shrink-0 ${
+                  showEmojiPicker
+                    ? 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-950/60'
+                    : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+                title="Insert emoji"
+                aria-label="Insert emoji"
+              >
+                <Smile className="w-4 h-4" />
+              </button>
+              {showEmojiPicker && (
+                <div className="absolute bottom-full left-0 mb-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+                  <EmojiPicker
+                    onSelect={(emoji) => {
+                      const el = inputRef.current;
+                      if (el && typeof el.selectionStart === 'number') {
+                        const start = el.selectionStart;
+                        const end = el.selectionEnd ?? start;
+                        setInputText((prev) => prev.slice(0, start) + emoji + prev.slice(end));
+                        setTimeout(() => {
+                          el.focus();
+                          const pos = start + emoji.length;
+                          el.setSelectionRange(pos, pos);
+                        }, 0);
+                      } else {
+                        setInputText((prev) => prev + emoji);
+                        inputRef.current?.focus();
+                      }
+                    }}
+                  />
                 </div>
               )}
             </div>
