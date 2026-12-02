@@ -1654,7 +1654,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
           requestNotificationPermission().catch(() => {});
         }
-        addToast(`Welcome back, ${loggedUser.name || 'User'}!`, 'success');
+        addToast(`Logged in, ${loggedUser.name || 'User'}!`, 'success');
         return true;
       } catch (err: any) {
         if (!err?.message?.includes('crypto') && !err?.message?.includes('Cryptography')) {
