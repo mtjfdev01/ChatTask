@@ -45,7 +45,7 @@ interface AppStoreContextType {
   isLiveSyncing: boolean;
   isInitialSyncDone: boolean;
   lastSyncTimestamp: number | null;
-  refreshDmsData: () => Promise<void>;
+  refreshDmsData: (userId?: string) => Promise<void>;
 
   // Chats
   chats: Chat[];
@@ -269,6 +269,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [isDmsConnected, setIsDmsConnected] = useState<boolean>(false);
   const [isLiveSyncing, setIsLiveSyncing] = useState<boolean>(true);
   const [lastSyncTimestamp, setLastSyncTimestamp] = useState<number | null>(null);
+  const dmsRefreshRequestIdRef = useRef(0);
 
   // Authentication & session state
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -892,16 +893,19 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   // ========================================================
   // ERP-TASK & DMS SYNCHRONIZATION: USERS, TASKS, CHATS, MESSAGES, NOTIFICATIONS
   // ========================================================
-  const refreshDmsData = useCallback(async () => {
+  const refreshDmsData = useCallback(async (userId?: string) => {
+    const requestId = ++dmsRefreshRequestIdRef.current;
+    const syncUserId = userId || currentUserId;
     try {
       setIsLoadingDms(true);
 
       // Check if user has an active session token
       const currentToken = dmsApi.getToken();
       if (!currentToken) {
-        setIsDmsConnected(false);
-        setIsLoadingDms(false);
-        setIsAuthenticated(false);
+        if (requestId === dmsRefreshRequestIdRef.current) {
+          setIsDmsConnected(false);
+          setIsAuthenticated(false);
+        }
         return;
       }
 
@@ -910,9 +914,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setIsAuthenticated(true);
 
       // Ensure active user E2EE identity key is ready BEFORE decrypting messages
-      if (currentUserId && e2eeCrypto.isSupported()) {
+      if (syncUserId && e2eeCrypto.isSupported()) {
         try {
-          await e2eeCrypto.initUser(currentUserId);
+          await e2eeCrypto.initUser(syncUserId);
         } catch (e2eErr) {
           console.warn('E2EE init warning:', e2eErr);
         }
@@ -923,10 +927,13 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         dmsApi.fetchDepartments().catch(() => []),
         dmsApi.fetchUsers(),
         dmsApi.fetchTasks(),
-        dmsApi.fetchConversations(currentUserId),
-        activeChatId ? dmsApi.fetchMessages(activeChatId, 50, currentUserId).catch(() => []) : Promise.resolve([]),
-        dmsApi.fetchNotifications(currentUserId),
+        dmsApi.fetchConversations(syncUserId),
+        activeChatId ? dmsApi.fetchMessages(activeChatId, 50, syncUserId).catch(() => []) : Promise.resolve([]),
+        dmsApi.fetchNotifications(syncUserId),
       ]);
+
+      // Discard results from a login/persona refresh that has since been superseded.
+      if (requestId !== dmsRefreshRequestIdRef.current) return;
 
       if (fetchedDepts && fetchedDepts.length > 0) {
         setDepartments(fetchedDepts);
@@ -953,7 +960,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
 
       if (fetchedConversations !== null) {
-        const uid = String(currentUserId);
+        const uid = String(syncUserId);
         const authorizedConvs = fetchedConversations.filter((c) => {
           if (c.type === 'direct') {
             return c.participantIds?.map(String).includes(uid);
@@ -1015,12 +1022,12 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
 
       if (fetchedMessages && fetchedMessages.length > 0 && activeChatId) {
-        if (currentUserId) {
+        if (syncUserId) {
           const hasUndelivered = fetchedMessages.some(
-            (m) => String(m.senderId) !== String(currentUserId) && (!m.deliveredTo || !m.deliveredTo[currentUserId])
+            (m) => String(m.senderId) !== String(syncUserId) && (!m.deliveredTo || !m.deliveredTo[syncUserId])
           );
           if (hasUndelivered) {
-            dmsApi.markConversationDelivered(activeChatId, currentUserId).catch(() => {});
+            dmsApi.markConversationDelivered(activeChatId, syncUserId).catch(() => {});
           }
         }
 
@@ -1043,6 +1050,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       setIsDmsConnected(true);
     } catch (err: any) {
+      if (requestId !== dmsRefreshRequestIdRef.current) return;
       console.warn('DMS API sync warning:', err?.message);
       setIsDmsConnected(false);
       if (err?.message?.includes('401') || err?.message?.includes('Unauthorized')) {
@@ -1057,8 +1065,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         addToast(`System Notice: ${err?.message || 'Connecting to backend...'}`, 'warning');
       }
     } finally {
-      setIsLoadingDms(false);
-      setIsInitialSyncDone(true);
+      if (requestId === dmsRefreshRequestIdRef.current) {
+        setIsLoadingDms(false);
+        setIsInitialSyncDone(true);
+      }
     }
   }, [currentUserId, addToast]);
 
@@ -1799,7 +1809,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
             console.warn('E2EE init warning:', e2eErr);
           }
         }
-        await refreshDmsData();
+        await refreshDmsData(uid);
         // Polite request for notification permissions in PWA
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
           requestNotificationPermission().catch(() => {});
@@ -1926,7 +1936,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       await e2eeCrypto.initUser(uid, targetUser?.email);
 
       // Re-fetch all data and re-decrypt conversations and messages for this persona
-      await refreshDmsData();
+      await refreshDmsData(uid);
 
       const displayName = targetUser?.name || targetUser?.email?.split('@')[0] || `User #${uid}`;
       addToast(`Active persona: ${displayName}`, 'info');
