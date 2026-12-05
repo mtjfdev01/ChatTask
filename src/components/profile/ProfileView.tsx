@@ -32,6 +32,7 @@ export const ProfileView: React.FC = () => {
     tasks,
     addToast,
     isDmsConnected,
+    deviceView,
   } = useAppStore();
 
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -183,7 +184,7 @@ export const ProfileView: React.FC = () => {
         </div>
 
         {/* DMS Core Integration Card */}
-        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-4">
+        <div className={`${deviceView === 'mobile' ? 'hidden' : 'hidden sm:block'} p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-4`}>
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
