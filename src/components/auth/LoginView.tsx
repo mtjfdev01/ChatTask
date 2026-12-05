@@ -16,6 +16,7 @@ import {
   Sun,
   Moon,
 } from 'lucide-react';
+import { PwaInstallButton } from '../pwa/PwaInstallButton';
 
 export const LoginView: React.FC = () => {
   const { login, isDark, toggleTheme } = useAppStore();
@@ -97,10 +98,11 @@ export const LoginView: React.FC = () => {
 
         {/* Login Form Card */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl shadow-slate-200/50 dark:shadow-black/40 p-6 sm:p-8 space-y-5">
-          <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               Sign In
             </h2>
+            <PwaInstallButton />
           </div>
 
           {/* Error Message */}
