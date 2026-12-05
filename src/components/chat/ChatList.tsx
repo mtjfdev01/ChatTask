@@ -242,7 +242,7 @@ export const ChatList: React.FC = () => {
             [
               { id: 'all', label: 'All' },
               { id: 'unread', label: 'Unread' },
-              { id: 'groups', label: 'Channels' },
+              { id: 'groups', label: 'Groups' },
               { id: 'direct', label: 'Direct' },
               { id: 'departments', label: 'Departments' },
             ] as const

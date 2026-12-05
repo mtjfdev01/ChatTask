@@ -1,6 +1,7 @@
 import React from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { UserProfileMenu } from './UserProfileMenu';
+import onlyLogo from '../assets/only_logo.webp';
 import {
   MessageSquare,
   CheckSquare,
@@ -52,8 +53,8 @@ export const TopBar: React.FC = () => {
       {/* Zone 1: Brand */}
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-emerald-700 flex items-center justify-center text-white shadow-xs font-black text-xs tracking-tighter">
-            MTJF
+          <div className="w-8 h-8 shrink-0 rounded-lg bg-white flex items-center justify-center shadow-xs overflow-hidden">
+            <img src={onlyLogo} alt="MTJF logo" className="w-full h-full object-contain" />
           </div>
           <div className="min-w-0 flex flex-col">
             <span className="truncate text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap leading-tight">

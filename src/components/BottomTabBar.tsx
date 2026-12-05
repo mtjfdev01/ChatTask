@@ -60,7 +60,13 @@ export const BottomTabBar: React.FC = () => {
   const hideOnDesktopClass = deviceView === 'mobile' ? 'flex' : 'flex lg:hidden';
 
   return (
-    <nav className={`${hideOnDesktopClass} shrink-0 items-center justify-around h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-2 select-none z-30`}>
+    <nav
+      className={`${hideOnDesktopClass} w-full shrink-0 grid grid-cols-3 items-center bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-2 pt-1 select-none z-30 shadow-[0_-6px_20px_rgba(15,23,42,0.06)]`}
+      style={{
+        height: 'calc(4rem + env(safe-area-inset-bottom))',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+      }}
+    >
       {tabs.map((tab) => {
         const Icon = tab.icon;
         const isActive = activeMobileTab === tab.id;
@@ -69,21 +75,32 @@ export const BottomTabBar: React.FC = () => {
           <button
             key={tab.id}
             onClick={() => setActiveMobileTab(tab.id)}
-            className={`flex-1 flex flex-col items-center justify-center py-1 transition-colors relative min-h-[44px] ${
+            aria-current={isActive ? 'page' : undefined}
+            className={`relative flex h-full w-full min-w-0 flex-col items-center justify-center gap-0.5 transition-colors ${
               isActive
                 ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            <div className="relative">
+            <span
+              aria-hidden="true"
+              className={`absolute top-0 h-0.5 w-8 rounded-full transition-colors ${
+                isActive ? 'bg-emerald-500' : 'bg-transparent'
+              }`}
+            />
+            <span
+              className={`relative flex h-8 w-12 items-center justify-center rounded-full transition-colors ${
+                isActive ? 'bg-emerald-50 dark:bg-emerald-950/60' : ''
+              }`}
+            >
               <Icon className="w-5 h-5" />
               {tab.badge !== undefined && (
                 <span className="absolute -top-1.5 -right-2 bg-emerald-600 dark:bg-emerald-500 text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center tabular-nums shadow-sm">
                   {tab.badge > 9 ? '9+' : tab.badge}
                 </span>
               )}
-            </div>
-            <span className="text-[10px] mt-0.5 tracking-tight">{tab.label}</span>
+            </span>
+            <span className="text-xs leading-none tracking-tight">{tab.label}</span>
           </button>
         );
       })}
