@@ -210,6 +210,15 @@ export const ChatWindow: React.FC = () => {
     }
   };
 
+  const handleCreateTaskInChat = () => {
+    setShowAttachmentMenu(false);
+    openCreateTaskModal({
+      sourceChatId: activeChat.id,
+      department: activeChat.department || currentUser.department,
+      assigneeIds: activeChat.participantIds.filter((id) => id !== currentUser.id),
+    });
+  };
+
   const handleSelectMention = (userName: string) => {
     const lastAtPos = inputText.lastIndexOf('@');
     const newText = inputText.substring(0, lastAtPos) + `@${userName} `;
@@ -654,7 +663,7 @@ export const ChatWindow: React.FC = () => {
     <div className="flex-1 flex flex-col h-full bg-[#efeae2]/85 dark:bg-[#0b141a] relative min-w-0 overflow-hidden">
       {/* Top Chat Header */}
       <div className="h-14 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-10 select-none">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1 min-w-0">
           {/* Back button for mobile & mobile simulator */}
           <button
             onClick={() => setActiveChatId(null)}
@@ -716,11 +725,9 @@ export const ChatWindow: React.FC = () => {
                   >
                     {otherUser.status === 'online' ? 'online' : formatLastSeen(otherUser.lastSeen)}
                   </span>
-                  <span className="text-slate-300 dark:text-slate-600">·</span>
-                  <span className="truncate">{otherUser.designation}</span>
                 </span>
               ) : (
-                `${activeChat.participantIds.length} members · ${activeChat.department || 'Operations'}`
+                `${activeChat.participantIds.length} members`
               )}
             </p>
           </div>
@@ -1036,21 +1043,15 @@ export const ChatWindow: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="flex items-center gap-1 sm:gap-2">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-2">
             {/* Core Feature #2: "+ Task" button right in composer */}
             <button
-              onClick={() =>
-                openCreateTaskModal({
-                  sourceChatId: activeChat.id,
-                  department: activeChat.department || currentUser.department,
-                  assigneeIds: activeChat.participantIds.filter((id) => id !== currentUser.id),
-                })
-              }
-              className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900 text-indigo-600 dark:text-indigo-400 text-xs font-semibold transition-colors shrink-0"
+              onClick={handleCreateTaskInChat}
+              className="hidden sm:flex items-center gap-1 px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900 text-indigo-600 dark:text-indigo-400 text-xs font-semibold transition-colors shrink-0"
               title="Create task in this chat"
             >
               <PlusSquare className="w-4 h-4" />
-              <span className="hidden sm:inline">+ Task</span>
+              <span>+ Task</span>
             </button>
 
             {/* Attachment Button */}
@@ -1091,6 +1092,13 @@ export const ChatWindow: React.FC = () => {
                   >
                     <ImageIcon className="w-4 h-4 text-emerald-500" />
                     <span className="font-medium">Attach Photo</span>
+                  </button>
+                  <button
+                    onClick={handleCreateTaskInChat}
+                    className="sm:hidden w-full flex items-center gap-2.5 px-3 py-2 text-left rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
+                  >
+                    <PlusSquare className="w-4 h-4 text-indigo-500" />
+                    <span className="font-medium">Create task in this chat</span>
                   </button>
                   <button
                     onClick={() => {
@@ -1146,11 +1154,11 @@ export const ChatWindow: React.FC = () => {
             </div>
 
             {/* Input Box */}
-            <div className="flex-1 relative">
+            <div className="flex-1 min-w-0 relative">
               <input
                 ref={inputRef}
                 type="text"
-                placeholder={pendingAttachment ? "Add a message or caption (optional)..." : "Type a message or use @ to mention..."}
+                placeholder={pendingAttachment ? "Add a caption..." : "Type a message..."}
                 value={inputText}
                 onChange={handleInputChange}
                 onPaste={handlePaste}
@@ -1160,7 +1168,7 @@ export const ChatWindow: React.FC = () => {
                     handleSendMessage();
                   }
                 }}
-                className="w-full px-3.5 py-2 text-xs sm:text-sm rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-all"
+                className="w-full min-w-0 px-3.5 py-2 text-xs sm:text-sm rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-all"
               />
             </div>
 

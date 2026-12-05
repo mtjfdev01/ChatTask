@@ -64,6 +64,8 @@ export const UserProfileMenu: React.FC = () => {
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-haspopup="true"
+        aria-label={`Open account menu for ${currentUser.name}`}
+        title="Open account menu"
         className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-all text-xs font-medium text-slate-800 dark:text-slate-100 shadow-2xs hover:shadow-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 cursor-pointer"
       >
         <div className="flex items-center gap-2">
@@ -81,7 +83,7 @@ export const UserProfileMenu: React.FC = () => {
           </div>
 
           {/* User Name & Department */}
-          <div className="flex flex-col text-left min-w-0">
+          <div className="hidden sm:flex flex-col text-left min-w-0">
             <span className="font-bold text-slate-900 dark:text-slate-100 max-w-[130px] sm:max-w-[150px] truncate leading-tight">
               {currentUser.name}
             </span>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { Task, TaskStatus, Department } from '../../types';
 import { TaskCard } from './TaskCard';
@@ -17,6 +17,8 @@ import {
   FolderKanban,
 } from 'lucide-react';
 
+type TaskFilterTab = 'my' | 'assigned_by_me' | 'team' | 'overdue' | 'all';
+
 export const TasksBoard: React.FC = () => {
   const {
     tasks,
@@ -24,6 +26,7 @@ export const TasksBoard: React.FC = () => {
     currentUser,
     openCreateTaskModal,
     activeChatId,
+    deviceView,
     refreshDmsData,
     isLoadingDms,
     isDmsConnected,
@@ -31,10 +34,23 @@ export const TasksBoard: React.FC = () => {
 
   const departmentList = storeDepartments && storeDepartments.length > 0 ? storeDepartments : DMS_DEPARTMENTS;
 
-  const [activeFilterTab, setActiveFilterTab] = useState<'my' | 'assigned_by_me' | 'team' | 'overdue' | 'all'>('all');
+  const [activeFilterTab, setActiveFilterTab] = useState<TaskFilterTab>('all');
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState<'all' | Department>('all');
+
+  useEffect(() => {
+    const mobileQuery = window.matchMedia('(max-width: 639px)');
+    const useListViewOnMobile = () => {
+      if (mobileQuery.matches || deviceView === 'mobile') {
+        setViewMode('list');
+      }
+    };
+
+    useListViewOnMobile();
+    mobileQuery.addEventListener('change', useListViewOnMobile);
+    return () => mobileQuery.removeEventListener('change', useListViewOnMobile);
+  }, [deviceView]);
 
   // Filter tasks based on selected tab and search query
   const filteredTasks = tasks.filter((task) => {
@@ -97,6 +113,16 @@ export const TasksBoard: React.FC = () => {
       (t.reporterIds && t.reporterIds.map(String).includes(String(currentUser.id)))
   ).length;
 
+  const filterTabs: { id: TaskFilterTab; label: string; count: number }[] = [
+    { id: 'all', label: 'All Tasks', count: totalTasksCount },
+    { id: 'my', label: 'My Tasks', count: myTasksCount },
+    ...(currentUser.directReportIds && currentUser.directReportIds.length > 0
+      ? [{ id: 'team' as const, label: 'Team', count: teamTasksCount }]
+      : []),
+    { id: 'assigned_by_me', label: 'Created By Me', count: createdByMeCount },
+    { id: 'overdue', label: 'Overdue', count: overdueCount },
+  ];
+
   const kanbanColumns: { id: TaskStatus; title: string; icon: React.FC<{ className?: string }> }[] = [
     { id: 'todo', title: 'To Do / Open', icon: Clock },
     { id: 'in_progress', title: 'In Progress', icon: Clock },
@@ -110,35 +136,41 @@ export const TasksBoard: React.FC = () => {
       <div className="shrink-0 p-3 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5 sm:space-y-3.5 shadow-2xs">
         {/* Title and Action */}
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <FolderKanban className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-              <h1 className="text-base sm:text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight truncate">
-                Tasking Board
-              </h1>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 tabular-nums">
-                {filteredTasks.length} tasks
-              </span>
-              <button
-                onClick={() => refreshDmsData()}
-                disabled={isLoadingDms}
-                className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-emerald-600 transition-colors cursor-pointer"
-                title="Refresh Tasks"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingDms ? 'animate-spin text-emerald-600' : ''}`} />
-              </button>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 dark:bg-emerald-950/50">
+              <FolderKanban className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Tasking Module · Single source of truth for assignments &amp; deliverables
-            </p>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-2">
+                <h1 className="min-w-0 text-base sm:text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight truncate">
+                  Tasking Board
+                </h1>
+                <span className="hidden sm:inline-flex shrink-0 text-[11px] font-semibold px-2 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                  {filteredTasks.length} tasks
+                </span>
+              </div>
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Tasking Module · Single source of truth for assignments &amp; deliverables
+              </p>
+            </div>
+            <button
+              onClick={() => refreshDmsData()}
+              disabled={isLoadingDms}
+              className="ml-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:bg-slate-50 dark:hover:bg-slate-700 hover:text-emerald-600 transition-colors cursor-pointer disabled:opacity-60"
+              title="Refresh tasks"
+              aria-label="Refresh tasks"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoadingDms ? 'animate-spin text-emerald-600' : ''}`} />
+            </button>
           </div>
-
           <button
             onClick={() => openCreateTaskModal({ sourceChatId: activeChatId || undefined })}
             className="flex items-center justify-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors shrink-0 active:scale-95 cursor-pointer"
+            aria-label="Create new task"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>New Task</span>
+            <span className="sm:hidden">New</span>
+            <span className="hidden sm:inline">New Task</span>
           </button>
         </div>
 
@@ -201,18 +233,8 @@ export const TasksBoard: React.FC = () => {
         {/* Filters and Search Strip */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
           {/* Tabs: All, My Tasks, Team, Created By Me, Overdue */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-            {(
-              [
-                { id: 'all' as const, label: 'All Tasks', count: totalTasksCount },
-                { id: 'my' as const, label: 'My Tasks', count: myTasksCount },
-                ...(currentUser.directReportIds && currentUser.directReportIds.length > 0
-                  ? [{ id: 'team' as const, label: 'Team', count: teamTasksCount }]
-                  : []),
-                { id: 'assigned_by_me' as const, label: 'Created By Me', count: createdByMeCount },
-                { id: 'overdue' as const, label: 'Overdue', count: overdueCount },
-              ] as const
-            ).map((tab) => (
+          <div className={`${deviceView === 'mobile' ? 'hidden' : 'hidden sm:flex'} items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5`}>
+            {filterTabs.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveFilterTab(tab.id)}
@@ -236,16 +258,35 @@ export const TasksBoard: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <label className="sr-only" htmlFor="mobile-task-filter">
+            Filter tasks
+          </label>
+          <select
+            id="mobile-task-filter"
+            value={activeFilterTab}
+            onChange={(event) => {
+              const selectedTab = filterTabs.find((tab) => tab.id === event.target.value);
+              if (selectedTab) setActiveFilterTab(selectedTab.id);
+            }}
+            className={`${deviceView === 'mobile' ? 'block' : 'sm:hidden'} w-full min-w-0 px-3 py-2 text-sm rounded-lg bg-slate-100 dark:bg-slate-800 border border-transparent text-slate-700 dark:text-slate-300 font-semibold focus:outline-none`}
+          >
+            {filterTabs.map((tab) => (
+              <option key={tab.id} value={tab.id}>
+                {tab.label} ({tab.count})
+              </option>
+            ))}
+          </select>
+
+          <div className="flex min-w-0 items-center gap-1.5">
             {/* Search */}
-            <div className="relative flex-1 sm:w-48">
+            <div className="relative min-w-0 flex-1 sm:w-48">
               <Search className="w-3 h-3 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 placeholder="Search tasks..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-7 pr-2.5 py-1 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-emerald-500 text-slate-900 dark:text-slate-100 focus:outline-none"
+                className="w-full min-w-0 pl-7 pr-2.5 py-1 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-emerald-500 text-slate-900 dark:text-slate-100 focus:outline-none"
               />
             </div>
 
@@ -253,7 +294,7 @@ export const TasksBoard: React.FC = () => {
             <select
               value={deptFilter}
               onChange={(e) => setDeptFilter(e.target.value as any)}
-              className="px-2 py-1 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-transparent text-slate-700 dark:text-slate-300 font-medium focus:outline-none cursor-pointer"
+              className="min-w-0 flex-1 sm:flex-none px-2 py-1 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-transparent text-slate-700 dark:text-slate-300 font-medium focus:outline-none cursor-pointer"
             >
               <option value="all">All Departments</option>
               {departmentList.map((d) => (
@@ -264,7 +305,7 @@ export const TasksBoard: React.FC = () => {
             </select>
 
             {/* Kanban / List Toggle */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg shrink-0">
+            <div className={`${deviceView === 'mobile' ? 'hidden' : 'hidden sm:flex'} items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg shrink-0`}>
               <button
                 onClick={() => setViewMode('list')}
                 className={`p-1 rounded-md transition-colors cursor-pointer ${

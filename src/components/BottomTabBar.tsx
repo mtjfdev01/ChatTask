@@ -1,13 +1,12 @@
 import React from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { ActiveTab } from '../types';
-import { MessageSquare, CheckSquare, Bell, User } from 'lucide-react';
+import { MessageSquare, CheckSquare, User } from 'lucide-react';
 
 export const BottomTabBar: React.FC = () => {
   const {
     activeMobileTab,
     setActiveMobileTab,
-    unreadNotificationCount,
     chats,
     tasks,
     currentUser,
@@ -49,12 +48,6 @@ export const BottomTabBar: React.FC = () => {
       label: 'Tasks',
       icon: CheckSquare,
       badge: totalTasksCount,
-    },
-    {
-      id: 'notifications',
-      label: 'Alerts',
-      icon: Bell,
-      badge: unreadNotificationCount > 0 ? unreadNotificationCount : undefined,
     },
     {
       id: 'profile',
