@@ -2,6 +2,54 @@
 
 @variant dark (&:where(.dark, .dark *));
 
+:root {
+  font-size: 18px;
+}
+
+@media (max-width: 639px) {
+  :root {
+    font-size: 17px;
+  }
+}
+
+button,
+select[class],
+input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+textarea {
+  min-height: 44px;
+}
+
+button {
+  min-width: 44px;
+}
+
+select[class],
+input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+textarea {
+  font-size: 1rem;
+}
+
+[class~="text-[9px]"],
+[class~="text-[10px]"] {
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+[class~="text-[11px]"] {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
+[class~="text-[12px]"] {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+[class~="text-[13px]"] {
+  font-size: 0.9375rem;
+  line-height: 1.35rem;
+}
+
 /* Crisp native color emoji rendering (WhatsApp-style, avoids monochrome/outline fallbacks) */
 .emoji-glyph {
   font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Twemoji Mozilla", sans-serif;
