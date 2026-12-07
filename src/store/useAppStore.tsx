@@ -396,12 +396,12 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     return [];
   });
 
-  const [activeChatId, setActiveChatIdState] = useState<string | null>(() => {
+  const [activeChatId, setActiveChatIdState] = useState<string | null>(null);
+  useEffect(() => {
     if (typeof window !== 'undefined') {
-      return localStorage.getItem('dmstask_persisted_active_chat_id') || null;
+      localStorage.removeItem('dmstask_persisted_active_chat_id');
     }
-    return null;
-  });
+  }, []);
 
   /**
    * Ref mirror for activeChatId:
@@ -423,11 +423,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       });
       dmsApi.setActiveChatId(chatId);
       if (typeof window !== 'undefined') {
-        if (chatId) {
-          localStorage.setItem('dmstask_persisted_active_chat_id', chatId);
-        } else {
-          localStorage.removeItem('dmstask_persisted_active_chat_id');
-        }
+        localStorage.removeItem('dmstask_persisted_active_chat_id');
       }
       if (chatId) {
         chatSocket.joinConversation(chatId);
