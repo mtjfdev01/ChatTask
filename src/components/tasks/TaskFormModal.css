@@ -358,15 +358,36 @@
 }
 
 .searchable-select-dropdown--portal {
+  --atk-accent: #009966;
+  --atk-accent-soft: #e6f5ef;
+  --atk-card-bg: #ffffff;
+  --atk-border: #e5e7eb;
+  --atk-muted: #6b7280;
+  --atk-text: #111827;
   max-height: min(280px, 50vh);
+  box-sizing: border-box;
+  isolation: isolate;
+  overscroll-behavior: contain;
+  color: var(--atk-text);
+}
+
+.dark .searchable-select-dropdown--portal {
+  --atk-accent: #10b981;
+  --atk-accent-soft: rgba(0, 153, 102, 0.18);
+  --atk-card-bg: #1e293b;
+  --atk-border: #334155;
+  --atk-muted: #94a3b8;
+  --atk-text: #f1f5f9;
 }
 
 .searchable-select-hint {
   padding: 6px 10px 8px;
   font-size: 11px;
+  line-height: 1.4;
   color: var(--atk-muted);
   border-bottom: 1px solid var(--atk-border);
   margin-bottom: 4px;
+  background: var(--atk-card-bg, #ffffff);
 }
 
 .popup-assignee-chip .chip-dept {
@@ -833,6 +854,58 @@
 .searchable-user-email {
   font-size: 11px;
   color: var(--atk-muted);
+}
+
+.searchable-select-dropdown--portal .searchable-select-hint {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+}
+
+.searchable-select-dropdown--portal .searchable-user-option {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 54px;
+}
+
+.searchable-select-dropdown--portal .searchable-user-option > div {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.searchable-user-avatar {
+  display: block;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #e6f5ef;
+}
+
+.searchable-user-avatar--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #009966;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dark .searchable-user-avatar--fallback {
+  background: rgba(0, 153, 102, 0.25);
+  color: #34d399;
+}
+
+.searchable-select-dropdown--portal .searchable-user-name,
+.searchable-select-dropdown--portal .searchable-user-email {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
 }
 
 /* ---------- Recurring fields ---------- */

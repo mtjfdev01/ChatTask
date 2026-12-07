@@ -609,11 +609,13 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [apiUsers, setApiUsers] = useState<any[]>([]);
   const [isLoadingApi, setIsLoadingApi] = useState(false);
+  const [failedAvatarUrls, setFailedAvatarUrls] = useState<Set<string>>(() => new Set());
   const [menuPos, setMenuPos] = useState<{
     left: number;
     top?: number;
     bottom?: number;
     width: number;
+    maxHeight: number;
   } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -623,14 +625,23 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
     const el = containerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const width = Math.min(320, Math.max(rect.width, 240));
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 280;
+    const horizontalMargin = 8;
+    const availableWidth = Math.max(0, window.innerWidth - horizontalMargin * 2);
+    const width = Math.min(320, availableWidth, Math.max(rect.width, Math.min(240, availableWidth)));
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - horizontalMargin);
+    const spaceAbove = Math.max(0, rect.top - horizontalMargin);
+    const preferredHeight = Math.min(280, Math.max(120, window.innerHeight * 0.5));
+    const openUp = spaceBelow < preferredHeight && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(80, Math.min(preferredHeight, openUp ? spaceAbove : spaceBelow));
     setMenuPos({
-      left: Math.min(rect.left, window.innerWidth - width - 8),
+      left: Math.max(
+        horizontalMargin,
+        Math.min(rect.left, window.innerWidth - width - horizontalMargin),
+      ),
       width,
       top: openUp ? undefined : rect.bottom + 4,
       bottom: openUp ? window.innerHeight - rect.top + 4 : undefined,
+      maxHeight,
     });
   }, []);
 
@@ -692,14 +703,14 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
   };
 
   const filteredUsers = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    if (query.length < 2) return [];
+
     const mergedMap = new Map<string, any>();
     availableUsers.forEach((u) => mergedMap.set(String(u.id), u));
     apiUsers.forEach((u) => mergedMap.set(String(u.id), u));
 
     const list = Array.from(mergedMap.values());
-    if (!searchTerm.trim()) return list;
-
-    const query = searchTerm.toLowerCase();
     return list.filter((u) => {
       const name = userDisplayName(u).toLowerCase();
       const email = (u?.email || '').toLowerCase();
@@ -767,8 +778,9 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
               position: 'fixed',
               left: menuPos.left,
               width: menuPos.width,
-              top: menuPos.top,
-              bottom: menuPos.bottom,
+              top: menuPos.top ?? 'auto',
+              bottom: menuPos.bottom ?? 'auto',
+              maxHeight: menuPos.maxHeight,
               zIndex: 1200,
             }}
             onMouseDown={(e) => e.stopPropagation()}
@@ -788,6 +800,8 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
             )}
             {filteredUsers.map((user) => {
               const isSelected = selectedUsers.some((u) => sameUserId(u.id, user.id));
+              const avatarUrl = typeof user.avatar === 'string' ? user.avatar : '';
+              const showAvatar = avatarUrl && !failedAvatarUrls.has(avatarUrl);
               return (
                 <div
                   key={user.id}
@@ -802,10 +816,17 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
                     setSearchTerm('');
                   }}
                 >
-                  {user.avatar ? (
-                    <img className="w-6 h-6 rounded-full object-cover" src={user.avatar} alt="" />
+                  {showAvatar ? (
+                    <img
+                      className="searchable-user-avatar"
+                      src={avatarUrl}
+                      alt=""
+                      onError={() =>
+                        setFailedAvatarUrls((previous) => new Set(previous).add(avatarUrl))
+                      }
+                    />
                   ) : (
-                    <span className="w-6 h-6 rounded-full bg-[#e6f5ef] dark:bg-emerald-950 text-[#009966] dark:text-emerald-300 font-bold text-[10px] flex items-center justify-center">
+                    <span className="searchable-user-avatar searchable-user-avatar--fallback">
                       {getInitials(user)}
                     </span>
                   )}
