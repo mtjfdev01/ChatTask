@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
-import { formatDepartmentName } from '../../services/dmsApi';
+import { dmsApi, formatDepartmentName } from '../../services/dmsApi';
+import type { User as AppUser } from '../../types';
 import {
   disablePushNotifications,
   enablePushNotifications,
@@ -9,7 +10,6 @@ import {
   supportsPushNotifications,
 } from '../../services/pushNotifications';
 import {
-  User,
   Shield,
   Bell,
   Briefcase,
@@ -47,7 +47,22 @@ export const ProfileView: React.FC = () => {
   const [pushStatus, setPushStatus] = useState<PushNotificationStatus | null>(null);
   const [isPushLoading, setIsPushLoading] = useState(false);
   const [pushError, setPushError] = useState<string | null>(null);
+  const [isDirectReportsOpen, setIsDirectReportsOpen] = useState(false);
+  const [directReports, setDirectReports] = useState<AppUser[]>([]);
+  const [isLoadingDirectReports, setIsLoadingDirectReports] = useState(false);
+  const [directReportsError, setDirectReportsError] = useState<string | null>(null);
   const pushSupported = supportsPushNotifications();
+
+  useEffect(() => {
+    if (!isDirectReportsOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsDirectReportsOpen(false);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isDirectReportsOpen]);
 
   useEffect(() => {
     if (!pushSupported) return;
@@ -77,6 +92,31 @@ export const ProfileView: React.FC = () => {
       await logout();
     } finally {
       setIsLoggingOut(false);
+    }
+  };
+
+  const handleOpenDirectReports = async () => {
+    setIsDirectReportsOpen(true);
+    setIsLoadingDirectReports(true);
+    setDirectReportsError(null);
+    setDirectReports([]);
+
+    try {
+      const reportIds = new Set((currentUser.directReportIds || []).map(String));
+      const users = await dmsApi.fetchUsers();
+      const matchedUsers = users
+        .filter((user) => reportIds.has(String(user.id)))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      setDirectReports(matchedUsers);
+      if (matchedUsers.length < reportIds.size) {
+        setDirectReportsError('Some direct reports could not be loaded. Please try again.');
+      }
+    } catch (error) {
+      console.error('Could not load direct reports:', error);
+      setDirectReportsError('Could not load direct reports. Please try again.');
+    } finally {
+      setIsLoadingDirectReports(false);
     }
   };
 
@@ -157,9 +197,15 @@ export const ProfileView: React.FC = () => {
                 {currentUser.directReportIds && (
                   <>
                     <span>·</span>
-                    <span className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-medium">
+                    <button
+                      type="button"
+                      onClick={handleOpenDirectReports}
+                      aria-haspopup="dialog"
+                      className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 font-semibold underline decoration-dotted underline-offset-2 hover:text-indigo-700 dark:hover:text-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 rounded-sm"
+                    >
+                      <Users className="w-3.5 h-3.5" />
                       {currentUser.directReportIds.length} Direct Reports
-                    </span>
+                    </button>
                   </>
                 )}
               </div>
@@ -368,6 +414,98 @@ export const ProfileView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {isDirectReportsOpen && (
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          onClick={() => setIsDirectReportsOpen(false)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="direct-reports-title"
+            className="flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+              <div>
+                <h2
+                  id="direct-reports-title"
+                  className="text-base font-bold text-slate-900 dark:text-slate-100"
+                >
+                  Direct Reports
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  People who report to {currentUser.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDirectReportsOpen(false)}
+                aria-label="Close direct reports"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                ×
+              </button>
+            </header>
+
+            <div className="min-h-24 overflow-y-auto p-3">
+              {isLoadingDirectReports ? (
+                <div className="flex min-h-24 items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  Loading direct reports...
+                </div>
+              ) : (
+                <>
+                  {directReportsError && (
+                    <p
+                      role="status"
+                      className="mb-2 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"
+                    >
+                      {directReportsError}
+                    </p>
+                  )}
+                  {directReports.length > 0 ? (
+                    <ul className="space-y-1">
+                      {directReports.map((report) => (
+                        <li
+                          key={report.id}
+                          className="flex items-center gap-3 rounded-xl px-2 py-2.5 hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                        >
+                          <span
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${report.avatarBg}`}
+                          >
+                            {report.avatar}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                              {report.name}
+                            </span>
+                            <span className="block truncate text-xs text-slate-500 dark:text-slate-400">
+                              {report.designation} · {formatDepartmentName(report.department)}
+                            </span>
+                            {report.email && (
+                              <span className="block truncate text-[11px] text-slate-400 dark:text-slate-500">
+                                {report.email}
+                              </span>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    !directReportsError && (
+                      <p className="px-3 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                        No direct reports found.
+                      </p>
+                    )
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 };
