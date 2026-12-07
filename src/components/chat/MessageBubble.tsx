@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { ChatMessage, Task } from '../../types';
 import { useAppStore } from '../../store/useAppStore';
 import { TaskCard } from '../tasks/TaskCard';
@@ -23,6 +24,9 @@ import {
 } from 'lucide-react';
 import { ForwardMessageModal } from './ForwardMessageModal';
 import { EmojiPicker } from './EmojiPicker';
+
+const MESSAGE_MENU_WIDTH = 240;
+const MESSAGE_MENU_EST_HEIGHT = 320;
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -50,8 +54,42 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [showForwardModal, setShowForwardModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState(false);
+  const [menuPlacement, setMenuPlacement] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    openUp: boolean;
+  } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const dotsBtnRef = useRef<HTMLButtonElement>(null);
+
+  const updateMenuPlacement = useCallback(() => {
+    const btn = dotsBtnRef.current;
+    if (!btn || typeof window === 'undefined') return;
+
+    const rect = btn.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < MESSAGE_MENU_EST_HEIGHT + 12;
+
+    // Keep menu right-aligned to the three-dots control
+    let left = rect.right - MESSAGE_MENU_WIDTH;
+    left = Math.max(8, Math.min(left, window.innerWidth - MESSAGE_MENU_WIDTH - 8));
+
+    if (openUp) {
+      setMenuPlacement({
+        openUp: true,
+        left,
+        bottom: window.innerHeight - rect.top + 6,
+      });
+    } else {
+      setMenuPlacement({
+        openUp: false,
+        left,
+        top: rect.bottom + 6,
+      });
+    }
+  }, []);
 
   // Long press refs for mobile touch interaction
   const longPressTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -85,12 +123,31 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     }
   }, [isHighlighted]);
 
+  // Position menu in the viewport (avoids overflow:hidden clipping + low stacking contexts)
+  useLayoutEffect(() => {
+    if (!showMenu) {
+      setMenuPlacement(null);
+      return;
+    }
+    updateMenuPlacement();
+    const onReposition = () => updateMenuPlacement();
+    window.addEventListener('resize', onReposition);
+    // Capture scroll from the chat scroller
+    window.addEventListener('scroll', onReposition, true);
+    return () => {
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
+    };
+  }, [showMenu, updateMenuPlacement]);
+
   // Click outside listener to dismiss options menu
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setShowMenu(false);
-      }
+      const target = e.target as Node;
+      if (menuRef.current?.contains(target)) return;
+      if (dotsBtnRef.current?.contains(target)) return;
+      setShowMenu(false);
+      setShowFullEmojiPicker(false);
     };
     if (showMenu) {
       document.addEventListener('mousedown', handleClickOutside);
@@ -333,27 +390,30 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             role="button"
             tabIndex={0}
             aria-label="Chat message options"
-            className={`relative rounded-2xl px-3.5 py-2 shadow-xs transition-all cursor-pointer select-none active:scale-[0.99] ${
+            className={`relative rounded-2xl pl-3.5 pr-8 pt-2 pb-2 shadow-xs transition-all cursor-pointer select-none active:scale-[0.99] ${
               isOwn
                 ? 'bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-slate-100 rounded-br-xs border border-emerald-300/50 dark:border-emerald-700/40 hover:shadow-sm'
                 : 'bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 rounded-bl-xs border border-slate-200/80 dark:border-slate-700/60 hover:shadow-sm'
             }`}
           >
-            {/* Dedicated Three-Dot Menu Trigger inside the bubble (Accessible on hover & touch) */}
-            <div className="absolute top-1 right-1 z-10">
+            {/* Three-dot trigger — always pinned to the top-right of the bubble */}
+            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-start justify-end pt-1 pr-1">
               <button
+                ref={dotsBtnRef}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
                   setShowMenu((prev) => !prev);
+                  setShowFullEmojiPicker(false);
                 }}
-                className={`p-1 rounded-full transition-all ${
+                className={`pointer-events-auto p-1 rounded-full transition-all ${
                   showMenu
                     ? 'bg-black/10 dark:bg-white/20 text-slate-800 dark:text-white opacity-100'
                     : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 opacity-70 sm:opacity-0 sm:group-hover/bubble:opacity-100'
                 }`}
                 title="Options: Create Task, Reply, Copy"
                 aria-label="Message options"
+                aria-expanded={showMenu}
               >
                 <MoreVertical className="w-3.5 h-3.5" />
               </button>
@@ -520,151 +580,160 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             </div>
           )}
 
-          {/* WhatsApp-Style Action Popover Menu (Activated by click, 3-dots, right-click, or long press) */}
-          {showMenu && (
-            <div
-              ref={menuRef}
-              onClick={(e) => e.stopPropagation()}
-              className={`absolute top-full sm:top-2 z-50 w-60 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 animate-in fade-in zoom-in-95 duration-150 ${
-                isOwn ? 'right-0' : 'left-0'
-              }`}
-            >
-              {isDeletedForEveryone ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenu(false);
-                    void deleteMessage(message.chatId, message.id, 'for_me');
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400 font-semibold"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>Delete for me</span>
-                </button>
-              ) : (
-                <>
-                  {/* Quick Emojis strip + Full Picker '+' button */}
-                  <div className="relative flex items-center justify-between px-2 py-1.5 border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/40 rounded-t-xl">
-                    {quickEmojis.map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          reactToMessage(message.id, emoji);
-                          setShowMenu(false);
-                          setShowFullEmojiPicker(false);
-                        }}
-                        className="emoji-glyph hover:scale-125 transition-transform text-lg p-1 rounded-full hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
-                      >
-                        {emoji}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowFullEmojiPicker((prev) => !prev);
-                      }}
-                      className="w-7 h-7 flex items-center justify-center rounded-full bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors"
-                      title="More emojis"
-                      aria-label="More emojis"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-
-                    {showFullEmojiPicker && (
-                      <div className={`absolute top-full mt-1.5 z-50 ${isOwn ? 'right-0' : 'left-0'}`}>
-                        <EmojiPicker
-                          onSelect={(emoji) => {
-                            reactToMessage(message.id, emoji);
-                            setShowFullEmojiPicker(false);
-                            setShowMenu(false);
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* PRIMARY PROMINENT ACTION: Create Task from Message */}
-                  <button
-                    type="button"
-                    onClick={handleCreateTaskFromMessage}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors font-bold group/btn"
-                  >
-                    <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 flex items-center justify-center shrink-0 text-emerald-700 dark:text-emerald-400 group-hover/btn:scale-110 transition-transform">
-                      <PlusSquare className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="block text-xs font-bold leading-tight">Create Task</span>
-                      <span className="block text-[10px] text-slate-400 dark:text-slate-500 font-normal leading-tight truncate">
-                        Convert message into deliverable
-                      </span>
-                    </div>
-                  </button>
-
-                  <div className="h-px bg-slate-100 dark:bg-slate-800/80 my-1" />
-
-                  {/* Reply Quote Action */}
-                  <button
-                    type="button"
-                    onClick={handleReply}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
-                  >
-                    <Reply className="w-4 h-4 text-slate-400" />
-                    <span>Reply</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleOpenForward}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
-                  >
-                    <Forward className="w-4 h-4 text-slate-400" />
-                    <span>Forward</span>
-                  </button>
-
-                  {/* Copy Message Action */}
-                  <button
-                    type="button"
-                    onClick={handleCopyText}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
-                  >
-                    <Copy className="w-4 h-4 text-slate-400" />
-                    <span>Copy Message</span>
-                  </button>
-
-                  {/* Delete Message Action (WhatsApp-style Delete for Me / Delete for Everyone) */}
-                  <button
-                    type="button"
-                    onClick={handleOpenDeleteModal}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    <span>Delete</span>
-                  </button>
-
-                  {/* If already linked to a task, provide 1-click jump */}
-                  {linkedTask && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowMenu(false);
-                        openTaskDrawer(linkedTask.id);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800"
-                    >
-                      <ExternalLink className="w-4 h-4 text-emerald-600" />
-                      <span className="truncate">View Task {linkedTask.code}</span>
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
         </div>
       </div>
+
+      {/* Portaled menu: high z-index, right-aligned, flips upward near the bottom */}
+      {showMenu &&
+        menuPlacement &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: menuPlacement.left,
+              width: MESSAGE_MENU_WIDTH,
+              top: menuPlacement.openUp ? undefined : menuPlacement.top,
+              bottom: menuPlacement.openUp ? menuPlacement.bottom : undefined,
+              zIndex: 9999,
+            }}
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 animate-in fade-in zoom-in-95 duration-150"
+          >
+            {isDeletedForEveryone ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMenu(false);
+                  void deleteMessage(message.chatId, message.id, 'for_me');
+                }}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400 font-semibold"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Delete for me</span>
+              </button>
+            ) : (
+              <>
+                <div className="relative flex items-center justify-between px-2 py-1.5 border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/40 rounded-t-xl">
+                  {quickEmojis.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        reactToMessage(message.id, emoji);
+                        setShowMenu(false);
+                        setShowFullEmojiPicker(false);
+                      }}
+                      className="emoji-glyph hover:scale-125 transition-transform text-lg p-1 rounded-full hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowFullEmojiPicker((prev) => !prev);
+                    }}
+                    className="w-7 h-7 flex items-center justify-center rounded-full bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors"
+                    title="More emojis"
+                    aria-label="More emojis"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+
+                  {showFullEmojiPicker && (
+                    <div
+                      className={`absolute z-[10000] right-0 ${
+                        menuPlacement.openUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+                      }`}
+                    >
+                      <EmojiPicker
+                        onSelect={(emoji) => {
+                          reactToMessage(message.id, emoji);
+                          setShowFullEmojiPicker(false);
+                          setShowMenu(false);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCreateTaskFromMessage}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors font-bold group/btn"
+                >
+                  <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 flex items-center justify-center shrink-0 text-emerald-700 dark:text-emerald-400 group-hover/btn:scale-110 transition-transform">
+                    <PlusSquare className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="block text-xs font-bold leading-tight">Create Task</span>
+                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 font-normal leading-tight truncate">
+                      Convert message into deliverable
+                    </span>
+                  </div>
+                </button>
+
+                <div className="h-px bg-slate-100 dark:bg-slate-800/80 my-1" />
+
+                <button
+                  type="button"
+                  onClick={handleReply}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                >
+                  <Reply className="w-4 h-4 text-slate-400" />
+                  <span>Reply</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenForward}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                >
+                  <Forward className="w-4 h-4 text-slate-400" />
+                  <span>Forward</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyText}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                >
+                  <Copy className="w-4 h-4 text-slate-400" />
+                  <span>Copy Message</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenDeleteModal}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete</span>
+                </button>
+
+                {linkedTask && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowMenu(false);
+                      openTaskDrawer(linkedTask.id);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800"
+                  >
+                    <ExternalLink className="w-4 h-4 text-emerald-600" />
+                    <span className="truncate">View Task {linkedTask.code}</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>,
+          document.body
+        )}
       {showForwardModal && (
         <ForwardMessageModal
           message={message}
