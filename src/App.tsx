@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { AppStoreProvider, useAppStore } from './store/useAppStore';
 import { TopBar } from './components/TopBar';
 import { BottomTabBar } from './components/BottomTabBar';
@@ -24,6 +24,9 @@ import { LoginView } from './components/auth/LoginView';
 import { PwaUpdatePrompt } from './components/pwa/PwaUpdatePrompt';
 import { onPwaNavigate } from './services/serviceWorkerRegistration';
 import { chatSocket } from './services/chatSocket';
+import { useAppHistoryNavigation } from './hooks/useAppHistoryNavigation';
+import { useSwipeNavigation } from './hooks/useSwipeNavigation';
+import { NavigationProvider } from './navigation/NavigationContext';
 
 const WorkspaceContent: React.FC = () => {
   const {
@@ -108,9 +111,54 @@ const WorkspaceContent: React.FC = () => {
   );
 };
 
+const AuthenticatedShell: React.FC = () => {
+  const { deviceView } = useAppStore();
+  const { goBack, goForward } = useAppHistoryNavigation();
+
+  useSwipeNavigation({
+    onSwipeBack: () => {
+      goBack();
+    },
+    onSwipeForward: () => {
+      goForward();
+    },
+    enabled: true,
+  });
+
+  const navigationValue = useMemo(
+    () => ({ goBack, goForward }),
+    [goBack, goForward]
+  );
+
+  return (
+    <NavigationProvider value={navigationValue}>
+      <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased font-sans">
+        <TopBar />
+
+        <main className="flex-1 flex overflow-hidden relative">
+          {deviceView === 'mobile' ? (
+            <MobileDeviceFrame>
+              <WorkspaceContent />
+            </MobileDeviceFrame>
+          ) : (
+            <WorkspaceContent />
+          )}
+        </main>
+
+        <TaskFormModal />
+        <ProofModal />
+        <NewChatModal />
+        <GroupInfoDrawer />
+        <TasksInChatDrawer />
+        <ToastContainer />
+        <PwaUpdatePrompt />
+      </div>
+    </NavigationProvider>
+  );
+};
+
 const MainAppContent: React.FC = () => {
   const {
-    deviceView,
     isAuthenticated,
     setActiveMobileTab,
     setActiveChatId,
@@ -178,32 +226,7 @@ const MainAppContent: React.FC = () => {
     );
   }
 
-  return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 antialiased font-sans">
-      {/* Universal Top Bar */}
-      <TopBar />
-
-      {/* Main Workspace with Mobile Frame Support */}
-      <main className="flex-1 flex overflow-hidden relative">
-        {deviceView === 'mobile' ? (
-          <MobileDeviceFrame>
-            <WorkspaceContent />
-          </MobileDeviceFrame>
-        ) : (
-          <WorkspaceContent />
-        )}
-      </main>
-
-      {/* Global Modals & Drawers */}
-      <TaskFormModal />
-      <ProofModal />
-      <NewChatModal />
-      <GroupInfoDrawer />
-      <TasksInChatDrawer />
-      <ToastContainer />
-      <PwaUpdatePrompt />
-    </div>
-  );
+  return <AuthenticatedShell />;
 };
 
 export default function App() {

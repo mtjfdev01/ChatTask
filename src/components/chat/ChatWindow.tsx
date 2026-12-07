@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useAppStore } from '../../store/useAppStore';
+import { useNavigation } from '../../navigation/NavigationContext';
 import { MessageBubble } from './MessageBubble';
 import { VoiceNotePlayer } from './VoiceNotePlayer';
 import { EmojiPicker } from './EmojiPicker';
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 
 export const ChatWindow: React.FC = () => {
+  const { goBack } = useNavigation();
   const {
     activeChat,
     setActiveChatId,
@@ -666,7 +668,11 @@ export const ChatWindow: React.FC = () => {
         <div className="flex items-center gap-1 min-w-0">
           {/* Back button for mobile & mobile simulator */}
           <button
-            onClick={() => setActiveChatId(null)}
+            onClick={() => {
+              if (!goBack()) {
+                setActiveChatId(null);
+              }
+            }}
             className={`${
               deviceView === 'desktop' ? 'hidden' : 'flex lg:hidden'
             } items-center gap-1 p-1.5 -ml-1 text-slate-700 hover:text-slate-900 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors`}
