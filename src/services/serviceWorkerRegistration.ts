@@ -10,6 +10,7 @@ export interface PwaNavigationEvent {
 
 export interface SystemNotificationOptions extends NotificationOptions {
   vibrate?: number[];
+  renotify?: boolean;
   badge?: string;
   data?: any;
   actions?: Array<{ action: string; title: string }>;

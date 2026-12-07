@@ -1344,7 +1344,8 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           if (typeof document !== 'undefined' && document.hidden) {
             showSystemNotification(senderName, {
               body: previewText,
-              tag: `chat-${msgChatId}`,
+              tag: `chat-${msgChatId}-${decryptedMsg.id}`,
+              renotify: true,
               chatId: msgChatId,
               tab: 'chats',
             }).catch(() => {});

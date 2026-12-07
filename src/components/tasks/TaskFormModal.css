@@ -234,6 +234,9 @@
   font-size: 14px;
   line-height: 1.5;
   color: var(--atk-text);
+  border: 1px solid var(--atk-border);
+  padding: 5px 5px 5px 10px;
+  border-radius: 8px;
 }
 
 .add-task-card--popup .task-desc-input::placeholder {
