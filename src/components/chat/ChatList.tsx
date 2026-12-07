@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { RiChatNewFill } from 'react-icons/ri';
 import { useAppStore } from '../../store/useAppStore';
 import { DepartmentDirectory } from './DepartmentDirectory';
 import { formatDepartmentName } from '../../services/dmsApi';
@@ -6,7 +7,6 @@ import { User } from '../../types';
 import {
   Search,
   Pin,
-  Plus,
   Users,
   Radio,
   Lock,
@@ -202,29 +202,9 @@ export const ChatList: React.FC = () => {
   };
 
   return (
-    <aside className="w-full md:w-80 lg:w-96 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 select-none">
-      {/* Header with Title and New Chat button */}
-      <div className="p-3.5 pb-2 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-        {/* <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            MTJF Communications11
-          </h2>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            Team Messenger &amp; Tasks
-          </p>
-        </div> */}
-        <button
-          onClick={() => setIsNewChatModalOpen(true)}
-          className="ml-auto flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-          title="Start new conversation"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Chat</span>
-        </button>
-      </div>
-
+    <aside className="relative w-full md:w-80 lg:w-96 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 select-none">
       {/* Search Bar & Department Quick Toggle */}
-      <div className="p-3 pb-2 space-y-2">
+      <div className="p-3 pb-2 space-y-2 shrink-0">
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -290,7 +270,7 @@ export const ChatList: React.FC = () => {
         ) : sortedChats.length === 0 && searchedColleagues.length === 0 ? (
           <div className="p-8 text-center text-slate-400 text-xs">
             <p>{query ? `No conversations or colleagues found matching "${searchQuery}".` : 'No conversations found.'}</p>
-            <p className="mt-1 text-[11px] text-slate-400">Click "+ New Chat" to start messaging.</p>
+            <p className="mt-1 text-[11px] text-slate-400">Tap the new chat button to start messaging.</p>
           </div>
         ) : (
           <>
@@ -546,6 +526,17 @@ export const ChatList: React.FC = () => {
           </>
         )}
       </div>
+
+      {/* Sticky new-chat FAB (replaces the old header "New Chat" button) */}
+      <button
+        type="button"
+        onClick={() => setIsNewChatModalOpen(true)}
+        className="absolute bottom-4 right-4 z-20 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-lg shadow-emerald-600/30 transition-transform hover:bg-emerald-500 hover:scale-105 active:scale-95 cursor-pointer"
+        title="New chat"
+        aria-label="New chat"
+      >
+        <RiChatNewFill className="h-6 w-6" />
+      </button>
     </aside>
   );
 };
