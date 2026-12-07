@@ -121,9 +121,6 @@ export const ProfileView: React.FC = () => {
                   {currentUser.name}
                 </h2>
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" title="Active Online" />
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                  ERP #{currentUser.id}
-                </span>
               </div>
 
               <p className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300">

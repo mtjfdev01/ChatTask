@@ -19,7 +19,6 @@ import {
   FileText,
   Image as ImageIcon,
   CheckCircle,
-  Lock,
   Trash2,
   Pause,
 } from 'lucide-react';
@@ -818,16 +817,6 @@ export const ChatWindow: React.FC = () => {
       )}
       {/* Messages Scroll Area */}
       <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-1">
-        {/* End-to-End Encryption Security Notice Banner */}
-        <div className="flex items-center justify-center my-2 select-none">
-          <div className="max-w-md mx-auto px-3.5 py-1.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/40 text-[11px] text-amber-800 dark:text-amber-300 flex items-center gap-2 text-center shadow-2xs">
-            <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span>
-              Messages and files are end-to-end encrypted.
-            </span>
-          </div>
-        </div>
-
         {/* Pagination: Load older message history */}
         {activeChat && hasMoreOlderMessages[activeChat.id] !== false && chatMessages.length >= 20 && (
           <div className="flex justify-center my-2">
