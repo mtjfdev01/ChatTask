@@ -1,13 +1,13 @@
 /**
  * ChatTask Progressive Web App (PWA) Service Worker
- * Version: 1.1.0
+ * Version: 1.2.0
  * 
  * SECURITY MANDATE:
  * - NEVER cache authenticated API responses, tokens, E2EE keys, or private payloads.
  * - Cache ONLY static app shell assets (HTML, CSS, JS, Fonts, Icons) and offline fallback.
  */
 
-const CACHE_VERSION = 'chattask-v1.1.0';
+const CACHE_VERSION = 'chattask-v1.2.0';
 const STATIC_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BRAND_ICON = '/icons/mtjf-logo-192.png';
@@ -185,17 +185,25 @@ self.addEventListener('push', (event) => {
     }
 
     const title = payload.title || 'ChatTask';
+    const messageId = payload.messageId || null;
+    // One notification per message (never collapse an entire chat into a single tile)
+    const tag =
+      payload.tag ||
+      (messageId && payload.chatId
+        ? `chat-${payload.chatId}-msg-${messageId}`
+        : `chattask-notif-${Date.now()}`);
     const options = {
       body: payload.body || 'New update in ChatTask',
       icon: payload.icon || BRAND_ICON,
       badge: payload.badge || BRAND_ICON,
       vibrate: [100, 50, 100],
-      tag: payload.tag || `chattask-notif-${Date.now()}`,
+      tag,
       renotify: true,
       requireInteraction: Boolean(payload.requireInteraction),
       data: {
         url: payload.url || '/',
         chatId: payload.chatId || null,
+        messageId,
         taskId: payload.taskId || null,
         tab: payload.tab || 'chats',
         timestamp: Date.now()
@@ -206,7 +214,38 @@ self.addEventListener('push', (event) => {
       ]
     };
 
-    event.waitUntil(self.registration.showNotification(title, options));
+    event.waitUntil(
+      (async () => {
+        // Update installed-PWA home screen badge when the OS supports it
+        if (
+          typeof payload.badgeCount === 'number' &&
+          self.registration &&
+          typeof self.registration.setAppBadge === 'function'
+        ) {
+          try {
+            await self.registration.setAppBadge(payload.badgeCount);
+          } catch (_) {}
+        }
+
+        // Wake any open (possibly backgrounded) clients so chat list/messages catch up
+        const clients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+        for (const client of clients) {
+          client.postMessage({
+            type: 'PUSH_MESSAGE',
+            chatId: payload.chatId || null,
+            messageId,
+            title,
+            body: options.body,
+            badgeCount: payload.badgeCount,
+          });
+        }
+
+        await self.registration.showNotification(title, options);
+      })()
+    );
   } catch (err) {
     console.error('[ChatTask SW] Error handling push event:', err);
   }

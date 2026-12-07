@@ -19,11 +19,21 @@ export interface SystemNotificationOptions extends NotificationOptions {
   tab?: 'chats' | 'tasks' | 'notifications' | 'profile';
 }
 
+export interface PwaPushEvent {
+  chatId?: string | null;
+  messageId?: string | null;
+  title?: string;
+  body?: string;
+  badgeCount?: number;
+}
+
 type NavigationCallback = (nav: PwaNavigationEvent) => void;
 type UpdateCallback = (registration: ServiceWorkerRegistration) => void;
+type PushCallback = (push: PwaPushEvent) => void;
 
 let navigationListeners: NavigationCallback[] = [];
 let updateListeners: UpdateCallback[] = [];
+let pushListeners: PushCallback[] = [];
 let swRegistration: ServiceWorkerRegistration | null = null;
 
 /**
@@ -70,6 +80,17 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
         };
         navigationListeners.forEach((fn) => fn(navEvent));
       }
+
+      if (event.data.type === 'PUSH_MESSAGE') {
+        const pushEvent: PwaPushEvent = {
+          chatId: event.data.chatId,
+          messageId: event.data.messageId,
+          title: event.data.title,
+          body: event.data.body,
+          badgeCount: event.data.badgeCount,
+        };
+        pushListeners.forEach((fn) => fn(pushEvent));
+      }
     });
 
     return registration;
@@ -86,6 +107,14 @@ export function onPwaNavigate(callback: NavigationCallback): () => void {
   navigationListeners.push(callback);
   return () => {
     navigationListeners = navigationListeners.filter((fn) => fn !== callback);
+  };
+}
+
+/** Listen for background push payloads so an open client can sync chat data. */
+export function onPwaPushMessage(callback: PushCallback): () => void {
+  pushListeners.push(callback);
+  return () => {
+    pushListeners = pushListeners.filter((fn) => fn !== callback);
   };
 }
 

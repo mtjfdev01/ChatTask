@@ -21,7 +21,10 @@ import { dmsApi, getDepartmentMeta, DepartmentMeta } from '../services/dmsApi';
 import { e2eeCrypto } from '../services/e2eeCrypto';
 import { chatSocket } from '../services/chatSocket';
 import { useInactivityTimeout, LAST_ACTIVITY_KEY } from '../hooks/useInactivityTimeout';
-import { showSystemNotification } from '../services/serviceWorkerRegistration';
+import {
+  onPwaPushMessage,
+  showSystemNotification,
+} from '../services/serviceWorkerRegistration';
 import {
   disablePushNotifications,
   supportsPushNotifications,
@@ -533,6 +536,36 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     activeChatIdRef.current = activeChatId;
   }, [activeChatId]);
 
+  const mergeFetchedMessages = useCallback(
+    async (chatId: string, userId?: string) => {
+      const uid = userId || currentUserId;
+      if (!chatId || !uid) return;
+      try {
+        const fetched = await dmsApi.fetchMessages(chatId, 50, uid);
+        if (!fetched || fetched.length === 0) return;
+        const decrypted = await e2eeCrypto.decryptMessages(fetched);
+        setMessagesByChatId((prev) => {
+          const existing = prev[chatId] || [];
+          const byId = new Map(existing.map((m) => [m.id, m]));
+          for (const m of decrypted) {
+            byId.set(m.id, m);
+          }
+          const merged = Array.from(byId.values()).sort(
+            (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+          );
+          return { ...prev, [chatId]: merged };
+        });
+        setHasMoreOlderMessages((prev) => ({
+          ...prev,
+          [chatId]: fetched.length >= 50,
+        }));
+      } catch {
+        // keep cached messages
+      }
+    },
+    [currentUserId]
+  );
+
   const setActiveChatId = useCallback(
     (chatId: string | null) => {
       setActiveChatIdState((prevChatId) => {
@@ -548,25 +581,8 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (chatId) {
         chatSocket.joinConversation(chatId);
 
-        // Fetch initial messages for active chat if empty
-        setMessagesByChatId((currentMap) => {
-          if (!currentMap[chatId] || currentMap[chatId].length === 0) {
-            dmsApi.fetchMessages(chatId, 50, currentUserId).then(async (fetched) => {
-              if (fetched && fetched.length > 0) {
-                const decrypted = await e2eeCrypto.decryptMessages(fetched);
-                setMessagesByChatId((prev) => ({
-                  ...prev,
-                  [chatId]: decrypted,
-                }));
-                setHasMoreOlderMessages((prev) => ({
-                  ...prev,
-                  [chatId]: fetched.length >= 50,
-                }));
-              }
-            }).catch(() => {});
-          }
-          return currentMap;
-        });
+        // Always merge latest messages — cached history alone misses pushes received while backgrounded
+        mergeFetchedMessages(chatId, currentUserId);
 
         if (currentUserId) {
           // Optimistic instant unread badge clear
@@ -588,7 +604,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         }
       }
     },
-    [currentUserId]
+    [currentUserId, mergeFetchedMessages]
   );
 
   /**
@@ -1231,14 +1247,34 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           return c.participantIds?.map(String).includes(uid);
         });
 
+        const chatsNeedingMessagePull: string[] = [];
         setChats((prev) => {
           const byId = new Map(prev.map((c) => [c.id, c]));
           for (const c of authorizedConvs) {
             const existing = byId.get(c.id);
+            const prevTs = existing?.lastMessage?.timestamp
+              ? new Date(existing.lastMessage.timestamp).getTime()
+              : 0;
+            const nextTs = c.lastMessage?.timestamp
+              ? new Date(c.lastMessage.timestamp).getTime()
+              : 0;
+            if (!existing || nextTs > prevTs) {
+              chatsNeedingMessagePull.push(c.id);
+            }
             byId.set(c.id, existing ? { ...existing, ...c } : c);
           }
           return Array.from(byId.values());
         });
+
+        const activeId = activeChatIdRef.current;
+        const pullIds = new Set(chatsNeedingMessagePull);
+        if (activeId) pullIds.add(activeId);
+
+        await Promise.all(
+          Array.from(pullIds)
+            .slice(0, 8)
+            .map((cid) => mergeFetchedMessages(cid, syncUserId))
+        );
       }
     } catch (err: any) {
       console.warn('Soft sync warning:', err?.message);
@@ -1246,7 +1282,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setIsAuthenticated(false);
       }
     }
-  }, [currentUserId]);
+  }, [currentUserId, mergeFetchedMessages]);
 
   // Dynamic Real-Time Live Sync with ERP-Task & DMS without page refresh/reload
   useEffect(() => {
@@ -1471,6 +1507,48 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       document.removeEventListener('resume', toForeground);
     };
   }, [isAuthenticated, softSyncDmsData]);
+
+  // Background push → pull latest chats/messages into the open (or frozen) client
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return onPwaPushMessage((push) => {
+      if (typeof push.badgeCount === 'number' && 'setAppBadge' in navigator) {
+        try {
+          if (push.badgeCount > 0) {
+            (navigator as any).setAppBadge(push.badgeCount);
+          } else {
+            (navigator as any).clearAppBadge?.();
+          }
+        } catch {}
+      }
+      softSyncDmsData();
+      if (push.chatId) {
+        mergeFetchedMessages(String(push.chatId));
+      }
+    });
+  }, [isAuthenticated, softSyncDmsData, mergeFetchedMessages]);
+
+  // Keep installed-PWA app icon badge in sync with unread chat counts
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('setAppBadge' in navigator)) return;
+    const uid = String(currentUserId || '');
+    if (!uid) return;
+    const total = chats.reduce((acc, chat) => {
+      const count = Number(
+        chat.unreadCounts?.[uid] ??
+          chat.unreadCounts?.[currentUserId] ??
+          0
+      );
+      return acc + (Number.isFinite(count) ? count : 0);
+    }, 0);
+    try {
+      if (total > 0) {
+        (navigator as any).setAppBadge(total);
+      } else {
+        (navigator as any).clearAppBadge?.();
+      }
+    } catch {}
+  }, [chats, currentUserId]);
 
   // Synchronize socket conversation room membership with activeChatId
   useEffect(() => {
