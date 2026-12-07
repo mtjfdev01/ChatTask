@@ -12,6 +12,18 @@
   "categories": ["business", "productivity", "communication"],
   "icons": [
     {
+      "src": "/icons/mtjf-logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/mtjf-logo.png",
+      "sizes": "96x96",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
@@ -48,21 +60,21 @@
       "short_name": "Chats",
       "description": "Open team chats and conversations",
       "url": "/?tab=chats",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [{ "src": "/icons/mtjf-logo-192.png", "sizes": "192x192" }]
     },
     {
       "name": "Tasks",
       "short_name": "Tasks",
       "description": "View task assignments and boards",
       "url": "/?tab=tasks",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [{ "src": "/icons/mtjf-logo-192.png", "sizes": "192x192" }]
     },
     {
       "name": "Notifications",
       "short_name": "Notifications",
       "description": "View unread alerts and approvals",
       "url": "/?tab=notifications",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [{ "src": "/icons/mtjf-logo-192.png", "sizes": "192x192" }]
     }
   ]
 }

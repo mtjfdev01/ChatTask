@@ -165,8 +165,8 @@ export async function showSystemNotification(
   };
 
   const notifOptions: any = {
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    icon: '/icons/mtjf-logo-192.png',
+    badge: '/icons/mtjf-logo-192.png',
     vibrate: [100, 50, 100],
     ...options,
     data: notifData

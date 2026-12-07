@@ -19,12 +19,11 @@
     <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
 
     <!-- Icons & Manifest -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/mtjf-logo-192.png" />
+    <link rel="icon" type="image/png" sizes="96x96" href="/icons/mtjf-logo.png" />
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
-    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="192x192" href="/icons/icon-192.png" />
-    <link rel="apple-touch-icon" sizes="512x512" href="/icons/icon-512.png" />
+    <link rel="apple-touch-icon" href="/icons/mtjf-logo-192.png" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icons/mtjf-logo-192.png" />
     <link rel="manifest" href="/manifest.json" />
 
     <!-- Typography -->
@@ -45,8 +44,12 @@
       })();
     </script>
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="margin:0;background:#0f172a;">
+    <div id="root">
+      <div id="boot-shell" style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;">
+        <img src="/icons/mtjf-logo.webp" alt="MTJF" width="72" height="72" style="border-radius:16px;" />
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

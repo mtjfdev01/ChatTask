@@ -271,7 +271,7 @@ export const ChatList: React.FC = () => {
 
       {/* Main Conversation List or Department Directory */}
       <div className="flex-1 overflow-y-auto divide-y divide-slate-100/60 dark:divide-slate-800/60 p-2">
-        {!isInitialSyncDone && isLoadingDms ? (
+        {!isInitialSyncDone && isLoadingDms && chats.length === 0 ? (
           <div className="p-3 space-y-3">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="flex items-center gap-3 animate-pulse">

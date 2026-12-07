@@ -1,15 +1,16 @@
 /**
  * ChatTask Progressive Web App (PWA) Service Worker
- * Version: 1.0.0
+ * Version: 1.1.0
  * 
  * SECURITY MANDATE:
  * - NEVER cache authenticated API responses, tokens, E2EE keys, or private payloads.
  * - Cache ONLY static app shell assets (HTML, CSS, JS, Fonts, Icons) and offline fallback.
  */
 
-const CACHE_VERSION = 'chattask-v1.0.0';
+const CACHE_VERSION = 'chattask-v1.1.0';
 const STATIC_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
+const BRAND_ICON = '/icons/mtjf-logo-192.png';
 
 // Core static assets required for the app shell and offline experience
 const PRECACHE_ASSETS = [
@@ -22,7 +23,10 @@ const PRECACHE_ASSETS = [
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-192-maskable.png',
-  '/icons/icon-512-maskable.png'
+  '/icons/icon-512-maskable.png',
+  '/icons/mtjf-logo.webp',
+  '/icons/mtjf-logo.png',
+  BRAND_ICON,
 ];
 
 // Patterns that MUST NEVER be cached under any circumstances
@@ -97,35 +101,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Navigation Requests (HTML Pages) — Network-First with Offline Fallback
+  // 3. Navigation — cache-first shell so reopen is instant; refresh shell in background
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
-        .then((networkRes) => {
-          if (networkRes && networkRes.status === 200) {
-            const resClone = networkRes.clone();
-            caches.open(STATIC_CACHE).then((cache) => {
-              cache.put(req, resClone);
+      (async () => {
+        const cachedPage =
+          (await caches.match(req)) ||
+          (await caches.match('/index.html'));
+
+        const networkPromise = fetch(req)
+          .then((networkRes) => {
+            if (networkRes && networkRes.status === 200) {
+              const resClone = networkRes.clone();
+              caches.open(STATIC_CACHE).then((cache) => {
+                cache.put(req, resClone);
+                cache.put('/index.html', resClone.clone());
+              });
+            }
+            return networkRes;
+          })
+          .catch(async () => {
+            if (cachedPage) return cachedPage;
+            const offlineFallback = await caches.match('/offline.html');
+            if (offlineFallback) return offlineFallback;
+            return new Response('Offline - No connection available', {
+              status: 503,
+              headers: { 'Content-Type': 'text/plain' },
             });
-          }
-          return networkRes;
-        })
-        .catch(async () => {
-          // If offline, attempt to serve cached page or fallback to /offline.html
-          const cachedPage = await caches.match(req);
-          if (cachedPage) return cachedPage;
-
-          const shellIndex = await caches.match('/index.html');
-          if (shellIndex) return shellIndex;
-
-          const offlineFallback = await caches.match('/offline.html');
-          if (offlineFallback) return offlineFallback;
-
-          return new Response('Offline - No connection available', {
-            status: 503,
-            headers: { 'Content-Type': 'text/plain' }
           });
-        })
+
+        // Prefer cached shell for fast open; fall back to network
+        return cachedPage || networkPromise;
+      })()
     );
     return;
   }
@@ -180,8 +187,8 @@ self.addEventListener('push', (event) => {
     const title = payload.title || 'ChatTask';
     const options = {
       body: payload.body || 'New update in ChatTask',
-      icon: payload.icon || '/icons/icon-192.png',
-      badge: payload.badge || '/icons/icon-192.png',
+      icon: payload.icon || BRAND_ICON,
+      badge: payload.badge || BRAND_ICON,
       vibrate: [100, 50, 100],
       tag: payload.tag || `chattask-notif-${Date.now()}`,
       renotify: true,
@@ -265,8 +272,8 @@ self.addEventListener('message', (event) => {
     const { title, options } = event.data;
     if (self.registration && self.registration.showNotification) {
       self.registration.showNotification(title || 'ChatTask', {
-        icon: '/icons/icon-192.png',
-        badge: '/icons/icon-192.png',
+        icon: BRAND_ICON,
+        badge: BRAND_ICON,
         ...options
       });
     }

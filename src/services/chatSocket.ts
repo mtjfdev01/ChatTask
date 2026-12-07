@@ -13,6 +13,7 @@ class ChatSocketService {
   private isExplicitlyDisconnected: boolean = false;
   private markReadTimers = new Map<string, NodeJS.Timeout>();
   private markDeliveredTimers = new Map<string, NodeJS.Timeout>();
+  private appVisibility: 'foreground' | 'background' = 'foreground';
 
   private getSocketUrl(): string {
     const baseUrl = getDmsBaseUrl();
@@ -69,6 +70,12 @@ class ChatSocketService {
 
       this.socket.on('connect', () => {
         this.isConnecting = false;
+        // Re-read real visibility — backgrounded tabs can reconnect while frozen
+        // and must not stay marked "foreground" (that skips push + fakes ticks).
+        if (typeof document !== 'undefined') {
+          this.appVisibility =
+            document.visibilityState === 'visible' ? 'foreground' : 'background';
+        }
         // Ensure user joins their private room upon connection/reconnection
         if (this.currentUserId) {
           this.socket?.emit('join_user', { userId: this.currentUserId });
@@ -77,6 +84,10 @@ class ChatSocketService {
         if (this.currentChatId) {
           this.socket?.emit('join_conversation', { conversationId: this.currentChatId });
         }
+        this.socket?.emit('app_visibility', {
+          userId: this.currentUserId,
+          state: this.appVisibility,
+        });
         this.triggerLocalEvent('connection_status', { connected: true });
       });
 
@@ -146,6 +157,17 @@ class ChatSocketService {
       }
     } else {
       this.connect();
+    }
+  }
+
+  /** Tell the server whether this device can process realtime JS right now. */
+  public setAppVisibility(state: 'foreground' | 'background'): void {
+    this.appVisibility = state;
+    if (this.socket?.connected) {
+      this.socket.emit('app_visibility', {
+        userId: this.currentUserId,
+        state,
+      });
     }
   }
 

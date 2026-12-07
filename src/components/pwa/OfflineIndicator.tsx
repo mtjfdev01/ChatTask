@@ -42,10 +42,10 @@ export const OfflineIndicator: React.FC = () => {
   const handleManualRetry = () => {
     setIsReconnecting(true);
     chatSocket.reconnect();
-    refreshDmsData();
-    setTimeout(() => {
+    // Prefer soft reconnect; full refresh only when user explicitly retries while broken
+    refreshDmsData().finally(() => {
       setIsReconnecting(false);
-    }, 1500);
+    });
   };
 
   // If network is completely offline

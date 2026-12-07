@@ -387,11 +387,29 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
     return '';
   });
-  const [isLoadingDms, setIsLoadingDms] = useState<boolean>(true);
-  const [isDmsConnected, setIsDmsConnected] = useState<boolean>(false);
+  const hasBootCache = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const token = localStorage.getItem('dms_token');
+      if (!token) return false;
+      const cachedChats = localStorage.getItem('dmstask_persisted_chats');
+      const cachedMsgs = localStorage.getItem(MESSAGE_CACHE_KEY);
+      return (
+        Boolean(cachedChats && cachedChats !== '[]') ||
+        Boolean(cachedMsgs && cachedMsgs !== '{}')
+      );
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Authenticated + cached open: skip splash/skeleton immediately
+  const [isLoadingDms, setIsLoadingDms] = useState<boolean>(() => !hasBootCache);
+  const [isDmsConnected, setIsDmsConnected] = useState<boolean>(() => hasBootCache);
   const [isLiveSyncing, setIsLiveSyncing] = useState<boolean>(true);
   const [lastSyncTimestamp, setLastSyncTimestamp] = useState<number | null>(null);
   const dmsRefreshRequestIdRef = useRef(0);
+  const bootstrappedRef = useRef(false);
 
   // Authentication & session state — stay logged in until manual logout
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -459,7 +477,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const getTaskById = useCallback((taskId: string) => tasks.find((t) => t.id === String(taskId)), [tasks]);
 
   // Track authoritative initial sync state from PostgreSQL
-  const [isInitialSyncDone, setIsInitialSyncDone] = useState<boolean>(false);
+  const [isInitialSyncDone, setIsInitialSyncDone] = useState<boolean>(() => hasBootCache);
 
   // Chats state - Persistent from ERP-Task database + local storage cache
   const [chats, setChats] = useState<Chat[]>(() => {
@@ -812,14 +830,12 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   });
 
   // Local storage synchronization effects for persistent offline-first cache
-  // PostgreSQL remains the single source of truth; cache reconciliation only runs after initial authoritative sync
+  // Never wipe an existing cache just because React state is briefly empty.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (!isInitialSyncDone) return;
     if (chats.length > 0) {
       localStorage.setItem('dmstask_persisted_chats', JSON.stringify(chats));
-    } else {
-      localStorage.removeItem('dmstask_persisted_chats');
     }
   }, [chats, isInitialSyncDone]);
 
@@ -828,9 +844,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     if (!isInitialSyncDone) return;
     if (Object.keys(messagesByChatId).length > 0) {
       persistMessageCache(messagesByChatId);
-    } else {
-      localStorage.removeItem(MESSAGE_CACHE_KEY);
-      localStorage.removeItem(LEGACY_MESSAGES_CACHE_KEY);
     }
   }, [messagesByChatId, isInitialSyncDone]);
 
@@ -1244,27 +1257,31 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       });
     }
 
-    // Prefer cached chats/messages on open; only full-refresh when cache is empty
-    let hasCachedUi = false;
-    if (typeof window !== 'undefined') {
-      try {
-        const cachedChats = localStorage.getItem('dmstask_persisted_chats');
-        const cachedMsgs = localStorage.getItem(MESSAGE_CACHE_KEY);
-        hasCachedUi =
-          Boolean(cachedChats && cachedChats !== '[]') ||
-          Boolean(cachedMsgs && cachedMsgs !== '{}');
-      } catch {
-        hasCachedUi = false;
+    // Prefer cached chats/messages on open; only full-refresh when cache is empty.
+    // Run once per mount session to avoid splash flicker on userId remaps.
+    if (!bootstrappedRef.current) {
+      bootstrappedRef.current = true;
+      let hasCachedUi = hasBootCache;
+      if (typeof window !== 'undefined' && !hasCachedUi) {
+        try {
+          const cachedChats = localStorage.getItem('dmstask_persisted_chats');
+          const cachedMsgs = localStorage.getItem(MESSAGE_CACHE_KEY);
+          hasCachedUi =
+            Boolean(cachedChats && cachedChats !== '[]') ||
+            Boolean(cachedMsgs && cachedMsgs !== '{}');
+        } catch {
+          hasCachedUi = false;
+        }
       }
-    }
 
-    if (hasCachedUi && Boolean(dmsApi.getToken())) {
-      setIsLoadingDms(false);
-      setIsInitialSyncDone(true);
-      setIsDmsConnected(true);
-      softSyncDmsData();
-    } else {
-      refreshDmsData();
+      if (hasCachedUi && Boolean(dmsApi.getToken())) {
+        setIsLoadingDms(false);
+        setIsInitialSyncDone(true);
+        setIsDmsConnected(true);
+        softSyncDmsData();
+      } else {
+        refreshDmsData();
+      }
     }
 
     // Inform dmsApi of active user and chat
@@ -1388,7 +1405,72 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     return () => {
       unsubscribe();
     };
-  }, [refreshDmsData, softSyncDmsData, currentUserId]);
+  }, [refreshDmsData, softSyncDmsData, currentUserId, hasBootCache]);
+
+  // App foreground/background visibility — drives delivery ticks vs VAPID push
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    let lastVisibility: 'foreground' | 'background' | null = null;
+
+    const toBackground = () => {
+      lastVisibility = 'background';
+      chatSocket.setAppVisibility('background');
+    };
+
+    const toForeground = () => {
+      const wasBackground = lastVisibility === 'background';
+      lastVisibility = 'foreground';
+      chatSocket.setAppVisibility('foreground');
+      // Resume from other apps: soft sync only (no splash / cache wipe)
+      if (wasBackground) {
+        softSyncDmsData();
+      }
+    };
+
+    const emitVisibility = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        toForeground();
+      } else {
+        toBackground();
+      }
+    };
+
+    const onBlur = () => {
+      if (document.visibilityState !== 'visible') {
+        toBackground();
+      }
+    };
+
+    emitVisibility();
+    window.addEventListener('focus', emitVisibility);
+    window.addEventListener('pageshow', emitVisibility);
+    document.addEventListener('visibilitychange', emitVisibility);
+    window.addEventListener('pagehide', toBackground);
+    window.addEventListener('blur', onBlur);
+    // Page Lifecycle API (Chromium) — fires before JS is frozen
+    document.addEventListener('freeze', toBackground);
+    document.addEventListener('resume', toForeground);
+
+    // Keep push subscription alive for backgrounded message alerts
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      syncPushNotificationSubscription().catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener('focus', emitVisibility);
+      window.removeEventListener('pageshow', emitVisibility);
+      document.removeEventListener('visibilitychange', emitVisibility);
+      window.removeEventListener('pagehide', toBackground);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('freeze', toBackground);
+      document.removeEventListener('resume', toForeground);
+    };
+  }, [isAuthenticated, softSyncDmsData]);
 
   // Synchronize socket conversation room membership with activeChatId
   useEffect(() => {
