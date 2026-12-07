@@ -1250,13 +1250,19 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setIsAuthenticated(true);
       setIsDmsConnected(true);
 
-      const [fetchedUsers, fetchedConversations] = await Promise.all([
+      const [fetchedUsers, fetchedConversations, fetchedTasks] = await Promise.all([
         dmsApi.fetchUsers().catch(() => []),
         dmsApi.fetchConversations(syncUserId, false).catch(() => null),
+        dmsApi.fetchTasks().catch(() => null),
       ]);
 
       if (fetchedUsers && fetchedUsers.length > 0) {
         setUsers(fetchedUsers);
+      }
+
+      // Soft open used to skip tasks → board/counts reset to 0 until a later poll tick.
+      if (fetchedTasks) {
+        setTasks(fetchedTasks);
       }
 
       if (fetchedConversations) {
@@ -2653,7 +2659,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           priority: data.priority,
           startDate: data.startDate,
           dueDate: data.dueDate,
-          assigneeIds: data.assigneeIds.length > 0 ? data.assigneeIds : [currentUser.id],
+          assigneeIds: data.assigneeIds,
           requiresApproval: data.requiresApproval,
           checklistTitles: data.checklistTitles,
           taskType: data.taskType,

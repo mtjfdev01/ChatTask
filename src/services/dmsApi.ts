@@ -579,6 +579,9 @@ class DmsApiService {
     this.isLiveSyncActive = true;
     this.tickCount = 0;
 
+    // Prime task/user caches immediately so a soft reopen isn't stuck at empty tasks.
+    this.triggerSync('tasks_and_users').catch(() => {});
+
     // Real-time chat messaging, previews, unread counts, receipts, and typing are 100% handled by Socket.IO
     this.syncTimer = setInterval(() => {
       if (!this.isLiveSyncActive) return;

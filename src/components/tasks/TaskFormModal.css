@@ -306,6 +306,69 @@
   white-space: nowrap;
 }
 
+.popup-assignee-chip .chip-remove {
+  margin-left: 2px;
+  border: none;
+  background: transparent;
+  color: var(--atk-muted);
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.popup-assignee-chip .chip-remove:hover {
+  background: rgba(244, 63, 94, 0.12);
+  color: #e11d48;
+}
+
+.searchable-select-display.has-clear {
+  padding-right: 44px;
+}
+
+.searchable-select-clear-btn {
+  position: absolute;
+  right: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--atk-muted);
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  cursor: pointer;
+  z-index: 3;
+  padding: 0;
+}
+
+.searchable-select-clear-btn:hover {
+  background: rgba(244, 63, 94, 0.12);
+  color: #e11d48;
+}
+
+.searchable-select-dropdown--portal {
+  max-height: min(280px, 50vh);
+}
+
+.searchable-select-hint {
+  padding: 6px 10px 8px;
+  font-size: 11px;
+  color: var(--atk-muted);
+  border-bottom: 1px solid var(--atk-border);
+  margin-bottom: 4px;
+}
+
 .popup-assignee-chip .chip-dept {
   padding-left: 7px;
   border-left: 1px solid var(--atk-border);
@@ -681,6 +744,7 @@
 }
 
 .searchable-select-display {
+  position: relative;
   min-height: 34px;
   height: 34px;
   padding: 0 14px;

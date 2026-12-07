@@ -268,8 +268,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       sourceChatId: message.chatId,
       sourceMessageId: message.id,
       assigneeIds: activeChat
-        ? activeChat.participantIds.filter((id) => id !== currentUser.id).slice(0, 2)
-        : [currentUser.id],
+        ? activeChat.participantIds.filter((id) => String(id) !== String(currentUser.id)).slice(0, 2)
+        : [],
       attachments: message.attachment ? [message.attachment] : [],
       requiresApproval: false,
       workflowType: 'standard',

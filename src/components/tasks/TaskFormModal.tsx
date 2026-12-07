@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { useAppStore } from '../../store/useAppStore';
 import { Department, TaskPriority, User } from '../../types';
 import { dmsApi } from '../../services/dmsApi';
@@ -15,6 +16,9 @@ import {
   Paperclip,
 } from 'lucide-react';
 import './TaskFormModal.css';
+
+const sameUserId = (a: string | number | null | undefined, b: string | number | null | undefined) =>
+  a != null && b != null && String(a) === String(b);
 
 /* ------------------------------------------------------------------ */
 /* Small presentational helpers                                       */
@@ -605,23 +609,65 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [apiUsers, setApiUsers] = useState<any[]>([]);
   const [isLoadingApi, setIsLoadingApi] = useState(false);
+  const [menuPos, setMenuPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    width: number;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const searchTimeoutRef = useRef<any>(null);
+
+  const updateMenuPos = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const width = Math.min(320, Math.max(rect.width, 240));
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 280;
+    setMenuPos({
+      left: Math.min(rect.left, window.innerWidth - width - 8),
+      width,
+      top: openUp ? undefined : rect.bottom + 4,
+      bottom: openUp ? window.innerHeight - rect.top + 4 : undefined,
+    });
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
+      const target = event.target as Node;
+      if (
+        containerRef.current?.contains(target) ||
+        dropdownRef.current?.contains(target)
+      ) {
+        return;
       }
+      setIsOpen(false);
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    updateMenuPos();
+    const onReposition = () => updateMenuPos();
+    window.addEventListener('resize', onReposition);
+    window.addEventListener('scroll', onReposition, true);
+    return () => {
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
+    };
+  }, [isOpen, updateMenuPos]);
+
   // Live search users through backend options API if term >= 2 chars
   const handleSearchChange = (term: string) => {
     setSearchTerm(term);
-    if (!isOpen) setIsOpen(true);
+    if (!isOpen) {
+      updateMenuPos();
+      setIsOpen(true);
+    }
 
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
 
@@ -662,13 +708,22 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
     });
   }, [availableUsers, apiUsers, searchTerm]);
 
+  const clearAll = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    selectedUsers.forEach((u) => onRemoveUser(u.id));
+    setSearchTerm('');
+  };
+
   return (
     <div className="searchable-select-field" ref={containerRef}>
       <div
         className={`searchable-select-display ${selectedUsers.length === 0 ? 'is-empty' : 'is-filled'} ${
           isApprover ? 'has-icon' : selectedUsers.length > 0 ? 'has-avatar' : ''
-        }`}
-        onClick={() => setIsOpen(!isOpen)}
+        } ${selectedUsers.length > 0 ? 'has-clear' : ''}`}
+        onClick={() => {
+          if (!isOpen) updateMenuPos();
+          setIsOpen((open) => !open);
+        }}
       >
         <input
           type="text"
@@ -682,53 +737,91 @@ const SearchableUserSelect: React.FC<SearchableUserSelectProps> = ({
           }
           value={searchTerm}
           onChange={(e) => handleSearchChange(e.target.value)}
-          onFocus={() => setIsOpen(true)}
+          onFocus={() => {
+            updateMenuPos();
+            setIsOpen(true);
+          }}
         />
+        {selectedUsers.length > 0 && (
+          <button
+            type="button"
+            className="searchable-select-clear-btn"
+            onClick={clearAll}
+            aria-label={`Clear ${placeholder.toLowerCase()}`}
+            title="Clear"
+          >
+            ✕
+          </button>
+        )}
         <span className="task-custom-select-arrow">▼</span>
       </div>
 
-      {isOpen && (
-        <div className="searchable-select-dropdown">
-          {isLoadingApi && (
-            <div className="p-2 text-xs text-slate-400 text-center">Searching colleagues...</div>
-          )}
-          {filteredUsers.length === 0 && !isLoadingApi && (
-            <div className="p-2 text-xs text-slate-400 text-center">No colleagues found</div>
-          )}
-          {filteredUsers.map((user) => {
-            const isSelected = selectedUsers.some((u) => String(u.id) === String(user.id));
-            return (
-              <div
-                key={user.id}
-                className={`searchable-user-option ${isSelected ? 'is-selected' : ''}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (isSelected) {
-                    onRemoveUser(user.id);
-                  } else {
-                    onSelectUser(user);
-                  }
-                }}
-              >
-                {user.avatar ? (
-                  <img className="w-6 h-6 rounded-full object-cover" src={user.avatar} alt="" />
-                ) : (
-                  <span className="w-6 h-6 rounded-full bg-[#e6f5ef] dark:bg-emerald-950 text-[#009966] dark:text-emerald-300 font-bold text-[10px] flex items-center justify-center">
-                    {getInitials(user)}
-                  </span>
-                )}
-                <div className="flex-1 min-w-0">
-                  <div className="searchable-user-name truncate">{userDisplayName(user)}</div>
-                  <div className="searchable-user-email truncate">
-                    {user.email} • {formatDepartment(user.department)}
-                  </div>
-                </div>
-                {isSelected && <Check className="w-4 h-4 text-[#009966]" />}
+      {isOpen &&
+        menuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={dropdownRef}
+            className="searchable-select-dropdown searchable-select-dropdown--portal"
+            style={{
+              position: 'fixed',
+              left: menuPos.left,
+              width: menuPos.width,
+              top: menuPos.top,
+              bottom: menuPos.bottom,
+              zIndex: 1200,
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="searchable-select-hint">
+              Type at least 2 letters to search anyone in ERP
+            </div>
+            {isLoadingApi && (
+              <div className="p-2 text-xs text-slate-400 text-center">Searching colleagues...</div>
+            )}
+            {filteredUsers.length === 0 && !isLoadingApi && (
+              <div className="p-2 text-xs text-slate-400 text-center">
+                {searchTerm.trim().length < 2
+                  ? 'Start typing a name or email'
+                  : 'No colleagues found'}
               </div>
-            );
-          })}
-        </div>
-      )}
+            )}
+            {filteredUsers.map((user) => {
+              const isSelected = selectedUsers.some((u) => sameUserId(u.id, user.id));
+              return (
+                <div
+                  key={user.id}
+                  className={`searchable-user-option ${isSelected ? 'is-selected' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isSelected) {
+                      onRemoveUser(user.id);
+                    } else {
+                      onSelectUser(user);
+                    }
+                    setSearchTerm('');
+                  }}
+                >
+                  {user.avatar ? (
+                    <img className="w-6 h-6 rounded-full object-cover" src={user.avatar} alt="" />
+                  ) : (
+                    <span className="w-6 h-6 rounded-full bg-[#e6f5ef] dark:bg-emerald-950 text-[#009966] dark:text-emerald-300 font-bold text-[10px] flex items-center justify-center">
+                      {getInitials(user)}
+                    </span>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <div className="searchable-user-name truncate">{userDisplayName(user)}</div>
+                    <div className="searchable-user-email truncate">
+                      {user.email} • {formatDepartment(user.department)}
+                    </div>
+                  </div>
+                  {isSelected && <Check className="w-4 h-4 text-[#009966]" />}
+                </div>
+              );
+            })}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
@@ -812,6 +905,7 @@ export const TaskFormModal: React.FC = () => {
   const formRef = useRef<HTMLFormElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const deptRef = useRef<HTMLDivElement>(null);
+  const wasModalOpenRef = useRef(false);
 
   // Close department dropdown on outside click
   useEffect(() => {
@@ -824,105 +918,126 @@ export const TaskFormModal: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Prepopulate form when initialData changes or modal opens
-  useEffect(() => {
-    if (isCreateTaskModalOpen) {
-      setError('');
-      setSubmitting(false);
-      setApproverUsers([]);
-
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const defaultDueDate = tomorrow.toISOString().split('T')[0];
-      const todayDate = new Date().toISOString().split('T')[0];
-
-      if (taskModalInitialData) {
-        setForm({
-          title: taskModalInitialData.title || '',
-          description: taskModalInitialData.description || '',
-          department:
-            (taskModalInitialData.department as string) ||
-            (activeChat?.department as string) ||
-            currentUser?.department ||
-            'admin',
-          priority: (taskModalInitialData.priority as string) || 'medium',
-          workflow_type:
-            (taskModalInitialData as any).workflowType === 'approval_required' ||
-            (taskModalInitialData as any).workflow_type === 'approval_required'
-              ? 'approval_required'
-              : 'standard',
-          task_type: 'one_time',
-          recurrence_frequency: '',
-          custom_recurrence_days: '',
-          start_date: todayDate,
-          due_date: taskModalInitialData.dueDate
-            ? taskModalInitialData.dueDate.split('T')[0]
-            : defaultDueDate,
-          approval_due_date: (taskModalInitialData as any).approvalDueDate
-            ? (taskModalInitialData as any).approvalDueDate.split('T')[0]
-            : '',
-          project_name: '',
-          recurrence_rule: '',
-          recurrence_next_date: '',
-          recurrence_end_type: 'never',
-          recurrence_end_date: '',
-          recurrence_end_occurrences: '',
-          approval_required:
-            (taskModalInitialData as any).workflowType === 'approval_required' ||
-            (taskModalInitialData as any).workflow_type === 'approval_required',
-        });
-
-        // Prepopulate assignees
-        if (taskModalInitialData.assigneeIds && taskModalInitialData.assigneeIds.length > 0) {
-          const matched = users.filter((u) => taskModalInitialData.assigneeIds?.includes(u.id));
-          setAssignedUsers(matched.length > 0 ? matched : [currentUser]);
-        } else if (activeChat) {
-          const otherMembers = activeChat.participantIds.filter((id) => id !== currentUser.id);
-          const matched = users.filter((u) => otherMembers.includes(u.id));
-          setAssignedUsers(matched.length > 0 ? [matched[0]] : [currentUser]);
-        } else {
-          setAssignedUsers([currentUser]);
-        }
-
-        // Prepopulate MOV checklist: allow user to put their own text in MOV
-        const isDummyChecklistTitle = (t: string) => {
-          const s = (t || '').toLowerCase().trim();
-          return (
-            s === 'review requirements and setup' ||
-            s === 'execute deliverable and verify' ||
-            s === 'verify specifications' ||
-            s === 'execute implementation'
-          );
-        };
-
-        const customChecklist = (taskModalInitialData.checklist || []).filter(
-          (c) => c && c.title && !isDummyChecklistTitle(c.title)
-        );
-
-        if (customChecklist.length > 0) {
-          setMovItems(
-            customChecklist.map((c) => ({
-              text: c.title,
-              user_id: null,
-            }))
-          );
-        } else {
-          setMovItems([]);
-        }
-      } else {
-        setForm({
-          ...emptyForm(),
-          start_date: todayDate,
-          due_date: defaultDueDate,
-        });
-        setAssignedUsers([currentUser]);
-        setMovItems([]);
+  const resolveAssignees = useCallback(
+    (assigneeIds?: string[]) => {
+      const ids = (assigneeIds || []).map(String).filter(Boolean);
+      if (ids.length > 0) {
+        const matched = users.filter((u) => ids.includes(String(u.id)));
+        if (matched.length > 0) return matched;
+        // IDs known but user objects not loaded yet — keep removable stubs
+        return ids.map((id) => ({
+          id,
+          name: `User #${id}`,
+          email: '',
+          department: '',
+        }));
       }
+      if (activeChat?.participantIds?.length) {
+        const others = activeChat.participantIds
+          .map(String)
+          .filter((id) => !sameUserId(id, currentUser?.id));
+        const matched = users.filter((u) => others.includes(String(u.id)));
+        // Prefer other chat members; never force the creator onto the list.
+        return matched;
+      }
+      return [];
+    },
+    [activeChat, currentUser?.id, users]
+  );
 
-      setPendingAttachments([]);
-      setTimeout(() => titleRef.current?.focus(), 50);
+  // Initialize form only when the modal opens — do not reset mid-edit when users/sync updates.
+  useEffect(() => {
+    const justOpened = isCreateTaskModalOpen && !wasModalOpenRef.current;
+    wasModalOpenRef.current = isCreateTaskModalOpen;
+    if (!justOpened) return;
+
+    setError('');
+    setSubmitting(false);
+    setApproverUsers([]);
+    setAssignedUserDepartments({});
+    setPendingAttachments([]);
+
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const defaultDueDate = tomorrow.toISOString().split('T')[0];
+    const todayDate = new Date().toISOString().split('T')[0];
+
+    if (taskModalInitialData) {
+      setForm({
+        title: taskModalInitialData.title || '',
+        description: taskModalInitialData.description || '',
+        department:
+          (taskModalInitialData.department as string) ||
+          (activeChat?.department as string) ||
+          currentUser?.department ||
+          'admin',
+        priority: (taskModalInitialData.priority as string) || 'medium',
+        workflow_type:
+          (taskModalInitialData as any).workflowType === 'approval_required' ||
+          (taskModalInitialData as any).workflow_type === 'approval_required'
+            ? 'approval_required'
+            : 'standard',
+        task_type: 'one_time',
+        recurrence_frequency: '',
+        custom_recurrence_days: '',
+        start_date: todayDate,
+        due_date: taskModalInitialData.dueDate
+          ? taskModalInitialData.dueDate.split('T')[0]
+          : defaultDueDate,
+        approval_due_date: (taskModalInitialData as any).approvalDueDate
+          ? (taskModalInitialData as any).approvalDueDate.split('T')[0]
+          : '',
+        project_name: '',
+        recurrence_rule: '',
+        recurrence_next_date: '',
+        recurrence_end_type: 'never',
+        recurrence_end_date: '',
+        recurrence_end_occurrences: '',
+        approval_required:
+          (taskModalInitialData as any).workflowType === 'approval_required' ||
+          (taskModalInitialData as any).workflow_type === 'approval_required',
+      });
+
+      setAssignedUsers(resolveAssignees(taskModalInitialData.assigneeIds));
+
+      const isDummyChecklistTitle = (t: string) => {
+        const s = (t || '').toLowerCase().trim();
+        return (
+          s === 'review requirements and setup' ||
+          s === 'execute deliverable and verify' ||
+          s === 'verify specifications' ||
+          s === 'execute implementation'
+        );
+      };
+
+      const customChecklist = (taskModalInitialData.checklist || []).filter(
+        (c) => c && c.title && !isDummyChecklistTitle(c.title)
+      );
+
+      setMovItems(
+        customChecklist.length > 0
+          ? customChecklist.map((c) => ({ text: c.title, user_id: null }))
+          : []
+      );
+    } else {
+      setForm({
+        ...emptyForm(),
+        start_date: todayDate,
+        due_date: defaultDueDate,
+      });
+      setAssignedUsers(resolveAssignees());
+      setMovItems([]);
     }
-  }, [isCreateTaskModalOpen, taskModalInitialData, activeChat, currentUser, users, emptyForm]);
+
+    setTimeout(() => titleRef.current?.focus(), 50);
+  }, [
+    isCreateTaskModalOpen,
+    taskModalInitialData,
+    activeChat,
+    currentUser,
+    emptyForm,
+    resolveAssignees,
+  ]);
 
   // Keyboard shortcut: Ctrl + Enter / Cmd + Enter to submit
   useEffect(() => {
@@ -1133,7 +1248,7 @@ export const TaskFormModal: React.FC = () => {
   const resetFormState = () => {
     setForm(emptyForm());
     setError('');
-    setAssignedUsers([currentUser]);
+    setAssignedUsers([]);
     setAssignedUserDepartments({});
     setApproverUsers([]);
     setMovItems([]);
@@ -1430,9 +1545,13 @@ export const TaskFormModal: React.FC = () => {
                 <SearchableUserSelect
                   placeholder="Assignee"
                   selectedUsers={assignedUsers}
-                  onSelectUser={(u) => setAssignedUsers((prev) => [...prev, u])}
+                  onSelectUser={(u) =>
+                    setAssignedUsers((prev) =>
+                      prev.some((x) => sameUserId(x.id, u.id)) ? prev : [...prev, u]
+                    )
+                  }
                   onRemoveUser={(id) =>
-                    setAssignedUsers((prev) => prev.filter((u) => String(u.id) !== String(id)))
+                    setAssignedUsers((prev) => prev.filter((u) => !sameUserId(u.id, id)))
                   }
                   availableUsers={users}
                 />
@@ -1522,9 +1641,13 @@ export const TaskFormModal: React.FC = () => {
                     <SearchableUserSelect
                       placeholder="Approvers"
                       selectedUsers={approverUsers}
-                      onSelectUser={(u) => setApproverUsers((prev) => [...prev, u])}
+                      onSelectUser={(u) =>
+                        setApproverUsers((prev) =>
+                          prev.some((x) => sameUserId(x.id, u.id)) ? prev : [...prev, u]
+                        )
+                      }
                       onRemoveUser={(id) =>
-                        setApproverUsers((prev) => prev.filter((u) => String(u.id) !== String(id)))
+                        setApproverUsers((prev) => prev.filter((u) => !sameUserId(u.id, id)))
                       }
                       availableUsers={users}
                       isApprover={true}
@@ -1544,10 +1667,14 @@ export const TaskFormModal: React.FC = () => {
               )}
             </div>
 
-            {/* Multiple Assignees Summary */}
-            {assignedUsers.length > 1 && (
+            {/* Selected assignees (always removable, including the creator) */}
+            {assignedUsers.length > 0 && (
               <div className="popup-assignee-summary">
-                <span className="popup-assignee-count">✓ {assignedUsers.length} users selected</span>
+                <span className="popup-assignee-count">
+                  {assignedUsers.length === 1
+                    ? '1 assignee'
+                    : `${assignedUsers.length} assignees`}
+                </span>
                 {assignedUsers.map((u) => (
                   <span key={u.id} className="popup-assignee-chip">
                     <span className="chip-avatar">{getInitials(u)}</span>
@@ -1557,6 +1684,44 @@ export const TaskFormModal: React.FC = () => {
                         assignedUserDepartments[String(u.id)] || u.department || form.department || ''
                       )}
                     </span>
+                    <button
+                      type="button"
+                      className="chip-remove"
+                      aria-label={`Remove ${userDisplayName(u)}`}
+                      title="Remove assignee"
+                      onClick={() =>
+                        setAssignedUsers((prev) => prev.filter((x) => !sameUserId(x.id, u.id)))
+                      }
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {approverUsers.length > 0 && (
+              <div className="popup-assignee-summary popup-approver-summary">
+                <span className="popup-assignee-count">
+                  {approverUsers.length === 1
+                    ? '1 approver'
+                    : `${approverUsers.length} approvers`}
+                </span>
+                {approverUsers.map((u) => (
+                  <span key={u.id} className="popup-assignee-chip">
+                    <span className="chip-avatar">{getInitials(u)}</span>
+                    <span className="chip-name">{userDisplayName(u)}</span>
+                    <button
+                      type="button"
+                      className="chip-remove"
+                      aria-label={`Remove ${userDisplayName(u)}`}
+                      title="Remove approver"
+                      onClick={() =>
+                        setApproverUsers((prev) => prev.filter((x) => !sameUserId(x.id, u.id)))
+                      }
+                    >
+                      ✕
+                    </button>
                   </span>
                 ))}
               </div>
