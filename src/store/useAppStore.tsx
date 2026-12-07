@@ -21,7 +21,12 @@ import { dmsApi, getDepartmentMeta, DepartmentMeta } from '../services/dmsApi';
 import { e2eeCrypto } from '../services/e2eeCrypto';
 import { chatSocket } from '../services/chatSocket';
 import { useInactivityTimeout, INACTIVITY_TIMEOUT_MS, LAST_ACTIVITY_KEY } from '../hooks/useInactivityTimeout';
-import { showSystemNotification, requestNotificationPermission } from '../services/serviceWorkerRegistration';
+import { showSystemNotification } from '../services/serviceWorkerRegistration';
+import {
+  disablePushNotifications,
+  supportsPushNotifications,
+  syncPushNotificationSubscription,
+} from '../services/pushNotifications';
 
 interface Toast {
   id: string;
@@ -1325,14 +1330,18 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
             dmsApi.markConversationDelivered(msgChatId, currentUserId).catch(() => {});
           }
 
-          // Trigger PWA system notification if app is hidden or viewing a different chat
-          if (typeof document !== 'undefined' && (document.hidden || activeChatIdRef.current !== msgChatId)) {
-            const sender = users.find((u) => String(u.id) === String(decryptedMsg.senderId));
-            const senderName = sender ? sender.name : (rawMsg.senderName || 'New message');
-            const previewText = decryptedMsg.text
-              ? (decryptedMsg.text.length > 80 ? decryptedMsg.text.slice(0, 80) + '...' : decryptedMsg.text)
-              : (decryptedMsg.voiceDuration ? 'Voice message' : 'Shared an attachment');
+          const sender = users.find((u) => String(u.id) === String(decryptedMsg.senderId));
+          const senderName = sender ? sender.name : (rawMsg.senderName || 'New message');
+          const previewText = decryptedMsg.text
+            ? (decryptedMsg.text.length > 80 ? decryptedMsg.text.slice(0, 80) + '...' : decryptedMsg.text)
+            : (decryptedMsg.voiceDuration ? 'Voice message' : 'Shared an attachment');
 
+          if (typeof document !== 'undefined' && !isCurrentChat && !document.hidden) {
+            addToast(`${senderName}: ${previewText}`, 'info');
+          }
+
+          // Use system notifications only when the app is in the background.
+          if (typeof document !== 'undefined' && document.hidden) {
             showSystemNotification(senderName, {
               body: previewText,
               tag: `chat-${msgChatId}`,
@@ -1766,7 +1775,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       typingTimeoutsRef.current.forEach((t) => clearTimeout(t));
       typingTimeoutsRef.current.clear();
     };
-  }, [isAuthenticated, currentUserId, users]);
+  }, [isAuthenticated, currentUserId, users, addToast]);
 
 
 
@@ -1794,6 +1803,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setIsLoadingDms(true);
         const { token, user: loggedUser } = await dmsApi.login(email, password);
         setIsAuthenticated(true);
+        setActiveChatId(null);
         const uid = String(loggedUser.id || '5');
         setLocalCurrentUserId(uid);
         if (typeof window !== 'undefined') {
@@ -1810,9 +1820,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
         }
         await refreshDmsData(uid);
-        // Polite request for notification permissions in PWA
-        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
-          requestNotificationPermission().catch(() => {});
+        // Re-register push on login when the user has already granted browser permission.
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+          syncPushNotificationSubscription().catch((error) => {
+            console.warn('[ChatTask] Could not sync message push notifications:', error);
+          });
         }
         addToast(`Logged in, ${loggedUser.name || 'User'}!`, 'success');
         return true;
@@ -1825,18 +1837,26 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setIsLoadingDms(false);
       }
     },
-    [refreshDmsData, addToast]
+    [refreshDmsData, addToast, setActiveChatId]
   );
 
   // Explicit Logout action
   const logout = useCallback(async () => {
     try {
+      if (supportsPushNotifications()) {
+        try {
+          await disablePushNotifications();
+        } catch (error) {
+          console.warn('[ChatTask] Could not unregister this device for push notifications:', error);
+        }
+      }
       e2eeCrypto.clearSession();
       chatSocket.disconnect();
       await dmsApi.logout();
     } finally {
       setIsAuthenticated(false);
       setLocalCurrentUserId('');
+      setActiveChatId(null);
       setMessages([]);
       setChats([]);
       if (typeof window !== 'undefined') {
@@ -1848,7 +1868,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
       addToast('Signed out of account.', 'info');
     }
-  }, [addToast]);
+  }, [addToast, setActiveChatId]);
 
   // Automatic inactivity timeout handler (triggered after 15 consecutive minutes of no manual user interaction)
   const handleInactivityTimeout = useCallback(async () => {
@@ -1879,6 +1899,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       // 5. Expire session state, clean storage, and redirect to login page
       setIsAuthenticated(false);
       setLocalCurrentUserId('');
+      setActiveChatId(null);
       setMessages([]);
       setChats([]);
 
@@ -1894,7 +1915,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       addToast('Session expired due to 15 minutes of inactivity. Please sign in again.', 'warning');
     }
-  }, [currentUserId, addToast]);
+  }, [currentUserId, addToast, setActiveChatId]);
 
   // Active inactivity timeout monitor: reset ONLY on genuine manual user interaction
   useInactivityTimeout({

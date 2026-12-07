@@ -205,17 +205,17 @@ export const ChatList: React.FC = () => {
     <aside className="w-full md:w-80 lg:w-96 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 select-none">
       {/* Header with Title and New Chat button */}
       <div className="p-3.5 pb-2 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-        <div>
+        {/* <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-            MTJF Communications
+            MTJF Communications11
           </h2>
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             Team Messenger &amp; Tasks
           </p>
-        </div>
+        </div> */}
         <button
           onClick={() => setIsNewChatModalOpen(true)}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+          className="ml-auto flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           title="Start new conversation"
         >
           <Plus className="w-3.5 h-3.5" />

@@ -1,9 +1,17 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { formatDepartmentName } from '../../services/dmsApi';
 import {
+  disablePushNotifications,
+  enablePushNotifications,
+  getPushNotificationStatus,
+  PushNotificationStatus,
+  supportsPushNotifications,
+} from '../../services/pushNotifications';
+import {
   User,
   Shield,
+  Bell,
   Briefcase,
   Mail,
   Phone,
@@ -36,6 +44,27 @@ export const ProfileView: React.FC = () => {
   } = useAppStore();
 
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushNotificationStatus | null>(null);
+  const [isPushLoading, setIsPushLoading] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+  const pushSupported = supportsPushNotifications();
+
+  useEffect(() => {
+    if (!pushSupported) return;
+    let isMounted = true;
+    getPushNotificationStatus()
+      .then((status) => {
+        if (isMounted) setPushStatus(status);
+      })
+      .catch((error: unknown) => {
+        if (isMounted) {
+          setPushError(error instanceof Error ? error.message : 'Could not load notification settings.');
+        }
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [pushSupported]);
 
   const myTasks = tasks.filter((t) => t.assigneeIds.includes(currentUser.id));
   const completedTasks = myTasks.filter((t) => t.status === 'completed');
@@ -48,6 +77,29 @@ export const ProfileView: React.FC = () => {
       await logout();
     } finally {
       setIsLoggingOut(false);
+    }
+  };
+
+  const handlePushNotificationToggle = async () => {
+    setIsPushLoading(true);
+    setPushError(null);
+    try {
+      const status = pushStatus?.subscribed
+        ? await disablePushNotifications()
+        : await enablePushNotifications();
+      setPushStatus(status);
+      addToast(
+        status.subscribed
+          ? 'Message notifications are enabled on this device.'
+          : 'Message notifications are disabled on this device.',
+        'success',
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not update notification settings.';
+      setPushError(message);
+      addToast(message, 'warning');
+    } finally {
+      setIsPushLoading(false);
     }
   };
 
@@ -181,6 +233,66 @@ export const ProfileView: React.FC = () => {
               <span className="font-semibold text-emerald-700 dark:text-emerald-400">{formatDepartmentName(currentUser.department)}</span>
             </div>
           </div>
+        </div>
+
+        {/* Push Notifications */}
+        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 dark:bg-indigo-950/50">
+              <Bell className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                Message Notifications
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Get notified about new messages when ChatTask is in the background or closed.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              {!pushSupported
+                ? 'Push notifications require HTTPS and a supported browser.'
+                : pushStatus?.subscribed
+                  ? 'Enabled on this device'
+                  : pushStatus?.enabled
+                    ? 'Not enabled on this device'
+                    : pushStatus
+                      ? 'Push notifications are not configured on the server.'
+                      : 'Checking notification settings...'}
+            </p>
+            {pushSupported && (
+              <button
+                type="button"
+                onClick={handlePushNotificationToggle}
+                disabled={isPushLoading || !pushStatus?.enabled}
+                className={`w-full sm:w-auto min-h-11 px-4 py-2 rounded-xl text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  pushStatus?.subscribed
+                    ? 'border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                }`}
+              >
+                {isPushLoading
+                  ? 'Updating...'
+                  : pushStatus?.subscribed
+                    ? 'Turn off on this device'
+                    : 'Enable notifications'}
+              </button>
+            )}
+          </div>
+
+          {typeof Notification !== 'undefined' && Notification.permission === 'denied' && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Notifications are blocked by your browser. Allow them in browser or device settings first.
+            </p>
+          )}
+          {pushError && (
+            <p role="status" className="text-xs text-rose-600 dark:text-rose-400">
+              {pushError}
+            </p>
+          )}
         </div>
 
         {/* DMS Core Integration Card */}
