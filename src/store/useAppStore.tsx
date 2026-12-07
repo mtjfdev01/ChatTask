@@ -34,6 +34,123 @@ interface Toast {
   type: 'success' | 'info' | 'warning' | 'error';
 }
 
+const MESSAGE_CACHE_KEY = 'dmstask_persisted_messages_by_chat';
+const LEGACY_MESSAGES_CACHE_KEY = 'dmstask_persisted_messages';
+const MAX_CACHED_CHATS = 40;
+const MAX_CACHED_MESSAGES_PER_CHAT = 25;
+const MAX_CACHED_MESSAGE_CHARS = 24_000;
+const MAX_MESSAGE_CACHE_CHARS = 350_000;
+let hasWarnedAboutMessageCache = false;
+
+function isMessageCache(value: unknown): value is Record<string, ChatMessage[]> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every(Array.isArray)
+  );
+}
+
+function compactMessageCache(
+  messagesByChatId: Record<string, ChatMessage[]>,
+): Record<string, ChatMessage[]> {
+  const chats = Object.entries(messagesByChatId)
+    .filter((entry): entry is [string, ChatMessage[]] => Array.isArray(entry[1]) && entry[1].length > 0)
+    .map(([chatId, messages]) => {
+      const recentMessages = messages.slice(-MAX_CACHED_MESSAGES_PER_CHAT);
+      const latestTimestamp = Date.parse(recentMessages[recentMessages.length - 1]?.timestamp || '');
+      return {
+        chatId,
+        messages: recentMessages,
+        latestTimestamp: Number.isFinite(latestTimestamp) ? latestTimestamp : 0,
+      };
+    })
+    .sort((a, b) => b.latestTimestamp - a.latestTimestamp);
+
+  const compacted: Record<string, ChatMessage[]> = {};
+  let approximateSize = 2;
+
+  for (const { chatId, messages } of chats) {
+    if (!compacted[chatId] && Object.keys(compacted).length >= MAX_CACHED_CHATS) continue;
+
+    for (const message of [...messages].reverse()) {
+      if (!message || typeof message.text !== 'string' || message.text.length > MAX_CACHED_MESSAGE_CHARS) {
+        continue;
+      }
+
+      const attachmentUrl = message.attachment?.url;
+      if (
+        (attachmentUrl && (/^(data:|blob:)/i.test(attachmentUrl) || attachmentUrl.length > 4096)) ||
+        (message.rawCiphertext && message.rawCiphertext.length > MAX_CACHED_MESSAGE_CHARS)
+      ) {
+        continue;
+      }
+
+      let serializedMessage: string;
+      try {
+        serializedMessage = JSON.stringify(message);
+      } catch (error) {
+        if (!hasWarnedAboutMessageCache) {
+          hasWarnedAboutMessageCache = true;
+          console.warn('[ChatTask] A message could not be included in the offline cache.', error);
+        }
+        continue;
+      }
+
+      if (approximateSize + serializedMessage.length + chatId.length + 8 > MAX_MESSAGE_CACHE_CHARS) {
+        continue;
+      }
+
+      if (!compacted[chatId]) compacted[chatId] = [];
+      compacted[chatId].push(message);
+      approximateSize += serializedMessage.length + chatId.length + 8;
+    }
+
+    if (compacted[chatId]) compacted[chatId].reverse();
+  }
+
+  return compacted;
+}
+
+function isStorageQuotaError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('name' in error)) return false;
+  return error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED';
+}
+
+function persistMessageCache(messagesByChatId: Record<string, ChatMessage[]>): void {
+  try {
+    const serialized = JSON.stringify(compactMessageCache(messagesByChatId));
+    localStorage.removeItem(LEGACY_MESSAGES_CACHE_KEY);
+    localStorage.setItem(MESSAGE_CACHE_KEY, serialized);
+  } catch (error) {
+    if (!isStorageQuotaError(error)) {
+      if (!hasWarnedAboutMessageCache) {
+        hasWarnedAboutMessageCache = true;
+        console.error('[ChatTask] Could not persist the offline message cache.', error);
+      }
+      return;
+    }
+
+    try {
+      localStorage.removeItem(MESSAGE_CACHE_KEY);
+      localStorage.removeItem(LEGACY_MESSAGES_CACHE_KEY);
+      localStorage.setItem(MESSAGE_CACHE_KEY, JSON.stringify(compactMessageCache(messagesByChatId)));
+      if (!hasWarnedAboutMessageCache) {
+        hasWarnedAboutMessageCache = true;
+        console.warn('[ChatTask] Cleared oversized cached messages and saved a smaller offline cache.');
+      }
+    } catch (retryError) {
+      if (!hasWarnedAboutMessageCache) {
+        hasWarnedAboutMessageCache = true;
+        console.warn(
+          '[ChatTask] Offline message caching is unavailable because browser storage is full. Messages will continue to load from the server.',
+          retryError,
+        );
+      }
+    }
+  }
+}
+
 interface AppStoreContextType {
   // Current user & Users (Fetched from DMS)
   currentUser: User;
@@ -481,15 +598,15 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   // Messages state - Per-chat indexed store for fast retrieval and memory efficiency
   const [messagesByChatId, setMessagesByChatId] = useState<Record<string, ChatMessage[]>>(() => {
     if (typeof window !== 'undefined') {
-      const cached = localStorage.getItem('dmstask_persisted_messages_by_chat');
+      const cached = localStorage.getItem(MESSAGE_CACHE_KEY);
       if (cached) {
         try {
-          const parsed = JSON.parse(cached);
-          if (parsed && typeof parsed === 'object') return parsed;
+          const parsed: unknown = JSON.parse(cached);
+          if (isMessageCache(parsed)) return compactMessageCache(parsed);
         } catch {}
       }
       // Migrate legacy flat messages array if present
-      const legacy = localStorage.getItem('dmstask_persisted_messages');
+      const legacy = localStorage.getItem(LEGACY_MESSAGES_CACHE_KEY);
       if (legacy) {
         try {
           const parsed = JSON.parse(legacy);
@@ -499,7 +616,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
               if (!map[m.chatId]) map[m.chatId] = [];
               map[m.chatId].push(m);
             }
-            return map;
+            return compactMessageCache(map);
           }
         } catch {}
       }
@@ -725,9 +842,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     if (typeof window === 'undefined') return;
     if (!isInitialSyncDone) return;
     if (Object.keys(messagesByChatId).length > 0) {
-      localStorage.setItem('dmstask_persisted_messages_by_chat', JSON.stringify(messagesByChatId));
+      persistMessageCache(messagesByChatId);
     } else {
-      localStorage.removeItem('dmstask_persisted_messages_by_chat');
+      localStorage.removeItem(MESSAGE_CACHE_KEY);
+      localStorage.removeItem(LEGACY_MESSAGES_CACHE_KEY);
     }
   }, [messagesByChatId, isInitialSyncDone]);
 
@@ -997,9 +1115,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           });
           if (typeof window !== 'undefined') {
             if (Object.keys(pruned).length > 0) {
-              localStorage.setItem('dmstask_persisted_messages_by_chat', JSON.stringify(pruned));
+              persistMessageCache(pruned);
             } else {
-              localStorage.removeItem('dmstask_persisted_messages_by_chat');
+              localStorage.removeItem(MESSAGE_CACHE_KEY);
             }
           }
           return pruned;
@@ -1344,7 +1462,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
               renotify: true,
               chatId: msgChatId,
               tab: 'chats',
-            }).catch(() => {});
+            }).catch((error) => {
+              console.warn('[ChatTask] Could not display the incoming message notification:', error);
+            });
           }
         }
       })
@@ -1572,9 +1692,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           delete next[delId];
           if (typeof window !== 'undefined') {
             if (Object.keys(next).length > 0) {
-              localStorage.setItem('dmstask_persisted_messages_by_chat', JSON.stringify(next));
+              persistMessageCache(next);
             } else {
-              localStorage.removeItem('dmstask_persisted_messages_by_chat');
+              localStorage.removeItem(MESSAGE_CACHE_KEY);
             }
           }
           return next;
@@ -3019,9 +3139,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         delete next[chatId];
         if (typeof window !== 'undefined') {
           if (Object.keys(next).length > 0) {
-            localStorage.setItem('dmstask_persisted_messages_by_chat', JSON.stringify(next));
+            persistMessageCache(next);
           } else {
-            localStorage.removeItem('dmstask_persisted_messages_by_chat');
+            localStorage.removeItem(MESSAGE_CACHE_KEY);
           }
         }
         return next;
