@@ -4,6 +4,8 @@ export interface PushNotificationStatus {
   enabled: boolean;
   publicKey: string | null;
   subscribed: boolean;
+  /** Server-side reason when enabled is false (e.g. missing VAPID_PUBLIC_KEY). */
+  error?: string | null;
 }
 
 const decodeVapidPublicKey = (publicKey: string): Uint8Array<ArrayBuffer> => {

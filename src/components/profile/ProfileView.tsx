@@ -260,7 +260,8 @@ export const ProfileView: React.FC = () => {
                   : pushStatus?.enabled
                     ? 'Not enabled on this device'
                     : pushStatus
-                      ? 'Push notifications are not configured on the server.'
+                      ? pushStatus.error ||
+                        'Push notifications are not configured on the DDR server. Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT, then redeploy.'
                       : 'Checking notification settings...'}
             </p>
             {pushSupported && (
