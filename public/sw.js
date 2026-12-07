@@ -1,13 +1,13 @@
 /**
  * ChatTask Progressive Web App (PWA) Service Worker
- * Version: 1.2.0
+ * Version: 1.3.1
  * 
  * SECURITY MANDATE:
  * - NEVER cache authenticated API responses, tokens, E2EE keys, or private payloads.
  * - Cache ONLY static app shell assets (HTML, CSS, JS, Fonts, Icons) and offline fallback.
  */
 
-const CACHE_VERSION = 'chattask-v1.2.0';
+const CACHE_VERSION = 'chattask-v1.3.1';
 const STATIC_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BRAND_ICON = '/icons/mtjf-logo-192.png';
@@ -55,10 +55,9 @@ self.addEventListener('install', (event) => {
           })
         )
       );
-    }).then(() => {
-      // Activate worker immediately
-      return self.skipWaiting();
     })
+    // Do NOT skipWaiting here — wait for the in-app "Update" button so
+    // registration.waiting exists and the user-controlled reload can finish.
   );
 });
 
@@ -208,10 +207,8 @@ self.addEventListener('push', (event) => {
         tab: payload.tab || 'chats',
         timestamp: Date.now()
       },
-      actions: [
-        { action: 'open', title: 'Open' },
-        { action: 'dismiss', title: 'Dismiss' }
-      ]
+      // Only an explicit Open action — swipe/clear must not look like a click-with-dismiss
+      actions: [{ action: 'open', title: 'Open' }],
     };
 
     event.waitUntil(
@@ -228,6 +225,7 @@ self.addEventListener('push', (event) => {
         }
 
         // Wake any open (possibly backgrounded) clients so chat list/messages catch up
+        // (sync only — must NOT mark chats read)
         const clients = await self.clients.matchAll({
           type: 'window',
           includeUncontrolled: true,
@@ -252,14 +250,19 @@ self.addEventListener('push', (event) => {
 });
 
 /* ==========================================================================
-   5. NOTIFICATION CLICK EVENT — Smart Navigation
+   5. NOTIFICATION CLICK / CLOSE
+   Swipe-away / Clear in the shade must NOT open the chat or clear unread.
+   Only an intentional tap/Open navigates into the app.
    ========================================================================== */
 self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-
-  if (event.action === 'dismiss') {
+  const action = event.action || '';
+  // Ignore anything that isn't an explicit open / default body tap
+  if (action && action !== 'open') {
+    event.notification.close();
     return;
   }
+
+  event.notification.close();
 
   const notifData = event.notification.data || {};
   let targetUrl = notifData.url || '/';
@@ -275,25 +278,27 @@ self.addEventListener('notificationclick', (event) => {
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      // Check if an existing ChatTask window is already open
       for (const client of clientList) {
         if ('focus' in client) {
-          // Send navigation message to existing window
           client.postMessage({
             type: 'NAVIGATE_TO',
             chatId: notifData.chatId,
             taskId: notifData.taskId,
-            tab: notifData.tab
+            tab: notifData.tab,
           });
           return client.focus();
         }
       }
-      // If no window is currently open, open a new one
       if (self.clients.openWindow) {
         return self.clients.openWindow(targetUrl);
       }
     })
   );
+});
+
+// Clearing / swiping away a notification — leave in-app unread untouched
+self.addEventListener('notificationclose', () => {
+  // Intentionally no-op: do not post NAVIGATE_TO or mark-read messages.
 });
 
 /* ==========================================================================

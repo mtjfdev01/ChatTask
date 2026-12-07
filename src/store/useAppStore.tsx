@@ -177,6 +177,8 @@ interface AppStoreContextType {
   activeChatId: string | null;
   activeChat: Chat | null;
   setActiveChatId: (chatId: string | null) => void;
+  /** Mark read only while the chat is actually visible & focused (not on notification dismiss). */
+  markChatReadIfViewing: (chatId: string | null | undefined, userId?: string) => void;
   createChat: (data: { name: string; type: 'direct' | 'group' | 'channel'; participantIds: string[]; department?: Department }) => string;
   deleteChat: (chatId: string) => Promise<boolean>;
   openTaskChat: (taskId: string) => void;
@@ -544,7 +546,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     if (!chatId) return false;
     if (String(activeChatIdRef.current) !== String(chatId)) return false;
     if (activeMobileTabRef.current !== 'chats') return false;
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return false;
+    if (typeof document === 'undefined') return false;
+    if (document.visibilityState !== 'visible') return false;
+    // Notification shade / transient focus must not count as "reading"
+    if (typeof document.hasFocus === 'function' && !document.hasFocus()) return false;
     return true;
   }, []);
 
@@ -553,6 +558,22 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       const uid = userId || currentUserId;
       if (!chatId || !uid) return;
       if (!isActivelyViewingChat(chatId)) return;
+
+      // Clear local unread only when the user is truly viewing the chat
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === chatId
+            ? {
+                ...c,
+                unreadCounts: {
+                  ...(c.unreadCounts || {}),
+                  [uid]: 0,
+                  [String(uid)]: 0,
+                },
+              }
+            : c
+        )
+      );
       dmsApi.markConversationRead(chatId, uid).catch(() => {});
     },
     [currentUserId, isActivelyViewingChat]
@@ -607,28 +628,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
         // Always merge latest messages — cached history alone misses pushes received while backgrounded
         mergeFetchedMessages(chatId, currentUserId);
-
-        if (currentUserId) {
-          // Optimistic instant unread badge clear — read receipt only for this opened chat
-          setChats((prev) =>
-            prev.map((c) =>
-              c.id === chatId
-                ? {
-                    ...c,
-                    unreadCounts: {
-                      ...(c.unreadCounts || {}),
-                      [currentUserId]: 0,
-                      [String(currentUserId)]: 0,
-                    },
-                  }
-                : c
-            )
-          );
-          markChatReadIfViewing(chatId, currentUserId);
-        }
+        // Do NOT clear unread / mark read here — dismissing a system notification or
+        // briefly focusing the app must not wipe badges. ChatWindow marks read when viewed.
       }
     },
-    [currentUserId, mergeFetchedMessages, markChatReadIfViewing]
+    [currentUserId, mergeFetchedMessages]
   );
 
   /**
@@ -3486,6 +3490,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         activeChatId,
         activeChat,
         setActiveChatId,
+        markChatReadIfViewing,
         createChat,
         deleteChat,
         openTaskChat,

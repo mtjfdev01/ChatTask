@@ -29,6 +29,7 @@ export const ChatWindow: React.FC = () => {
   const {
     activeChat,
     setActiveChatId,
+    markChatReadIfViewing,
     chatMessages,
     currentUser,
     getUserById,
@@ -97,6 +98,34 @@ export const ChatWindow: React.FC = () => {
   useEffect(() => {
     scrollToBottom();
   }, [chatMessages, typingStatus]);
+
+  // Mark read only after the chat is actually on-screen and focused.
+  // Clearing a system notification must NOT wipe unread badges.
+  useEffect(() => {
+    if (!activeChat?.id) return;
+
+    const tryMarkRead = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      if (typeof document !== 'undefined' && typeof document.hasFocus === 'function' && !document.hasFocus()) {
+        return;
+      }
+      markChatReadIfViewing(activeChat.id, currentUser.id);
+    };
+
+    // Delay past notification-shade / transient focus flicker
+    const timer = window.setTimeout(tryMarkRead, 450);
+    const onFocus = () => {
+      window.setTimeout(tryMarkRead, 200);
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [activeChat?.id, currentUser.id, markChatReadIfViewing]);
 
   // Handle voice recording timer (only advances while actively recording, pauses when paused)
   useEffect(() => {

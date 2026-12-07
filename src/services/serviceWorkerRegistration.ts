@@ -35,6 +35,27 @@ let navigationListeners: NavigationCallback[] = [];
 let updateListeners: UpdateCallback[] = [];
 let pushListeners: PushCallback[] = [];
 let swRegistration: ServiceWorkerRegistration | null = null;
+let updateCheckTimer: ReturnType<typeof setInterval> | null = null;
+
+function notifyUpdateAvailable(registration: ServiceWorkerRegistration) {
+  updateListeners.forEach((fn) => fn(registration));
+}
+
+function watchInstallingWorker(
+  registration: ServiceWorkerRegistration,
+  installingWorker: ServiceWorker
+) {
+  installingWorker.addEventListener('statechange', () => {
+    if (installingWorker.state === 'installed') {
+      if (navigator.serviceWorker.controller) {
+        console.log('[ChatTask PWA] New version ready for activation');
+        notifyUpdateAvailable(registration);
+      } else {
+        console.log('[ChatTask PWA] Content is cached for offline use');
+      }
+    }
+  });
+}
 
 /**
  * Register Service Worker in production / supported environments
@@ -46,29 +67,32 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
 
   try {
     const registration = await navigator.serviceWorker.register('/sw.js', {
-      scope: '/'
+      scope: '/',
     });
     swRegistration = registration;
 
-    // Check for updates periodically
     registration.addEventListener('updatefound', () => {
       const installingWorker = registration.installing;
       if (!installingWorker) return;
-
-      installingWorker.addEventListener('statechange', () => {
-        if (installingWorker.state === 'installed') {
-          if (navigator.serviceWorker.controller) {
-            // New version available!
-            console.log('[ChatTask PWA] New version ready for activation');
-            updateListeners.forEach((fn) => fn(registration));
-          } else {
-            console.log('[ChatTask PWA] Content is cached for offline use');
-          }
-        }
-      });
+      watchInstallingWorker(registration, installingWorker);
     });
 
-    // Listen for messages from Service Worker (e.g., Notification click navigation)
+    // Already waiting from a previous visit / background update
+    if (registration.waiting && navigator.serviceWorker.controller) {
+      notifyUpdateAvailable(registration);
+    }
+
+    // Periodic update checks (PWA stays open a long time on phones)
+    if (updateCheckTimer) clearInterval(updateCheckTimer);
+    updateCheckTimer = setInterval(() => {
+      registration.update().catch(() => {});
+    }, 5 * 60 * 1000);
+
+    // Check once shortly after load as well
+    setTimeout(() => {
+      registration.update().catch(() => {});
+    }, 15_000);
+
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (!event.data) return;
 
@@ -76,7 +100,7 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
         const navEvent: PwaNavigationEvent = {
           chatId: event.data.chatId,
           taskId: event.data.taskId,
-          tab: event.data.tab
+          tab: event.data.tab,
         };
         navigationListeners.forEach((fn) => fn(navEvent));
       }
@@ -123,18 +147,67 @@ export function onPwaPushMessage(callback: PushCallback): () => void {
  */
 export function onPwaUpdateAvailable(callback: UpdateCallback): () => void {
   updateListeners.push(callback);
+  // Late subscribers: if an update is already waiting, notify immediately
+  if (swRegistration?.waiting && navigator.serviceWorker.controller) {
+    try {
+      callback(swRegistration);
+    } catch {
+      // ignore
+    }
+  }
   return () => {
     updateListeners = updateListeners.filter((fn) => fn !== callback);
   };
 }
 
 /**
- * Force the waiting service worker to skip waiting and activate
+ * Activate the waiting service worker, then reload once it controls the page.
+ * Always falls back to a hard reload so the Update button never no-ops.
  */
-export function activateWaitingServiceWorker() {
-  if (!swRegistration || !swRegistration.waiting) return;
-  swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
-  window.location.reload();
+export async function activateWaitingServiceWorker(): Promise<void> {
+  if (typeof window === 'undefined') return;
+
+  let reg = swRegistration;
+  if (!reg && 'serviceWorker' in navigator) {
+    try {
+      reg = await navigator.serviceWorker.getRegistration();
+      if (reg) swRegistration = reg;
+    } catch {
+      // ignore
+    }
+  }
+
+  const waiting = reg?.waiting || reg?.installing || null;
+
+  // Prefer waiting for the new worker to take control, then reload once
+  const reloadOnce = (() => {
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      window.location.reload();
+    };
+  })();
+
+  if (waiting) {
+    const onControllerChange = () => {
+      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      reloadOnce();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    waiting.postMessage({ type: 'SKIP_WAITING' });
+    // Safety: if controllerchange never fires (already controlling / stuck), still reload
+    window.setTimeout(reloadOnce, 1500);
+    return;
+  }
+
+  // No waiting worker (e.g. already activated via older SW) — hard refresh assets
+  try {
+    await reg?.update();
+  } catch {
+    // ignore
+  }
+  reloadOnce();
 }
 
 /**
@@ -190,7 +263,7 @@ export async function showSystemNotification(
     taskId: options?.taskId != null ? String(options.taskId) : null,
     tab: options?.tab || 'chats',
     timestamp: Date.now(),
-    ...(options?.data || {})
+    ...(options?.data || {}),
   };
 
   const notifOptions: any = {
@@ -198,10 +271,9 @@ export async function showSystemNotification(
     badge: '/icons/mtjf-logo-192.png',
     vibrate: [100, 50, 100],
     ...options,
-    data: notifData
+    data: notifData,
   };
 
-  // 1. Try displaying via Service Worker registration (preferred for PWA & mobile background)
   let reg = swRegistration;
   if (!reg && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     try {
@@ -218,11 +290,9 @@ export async function showSystemNotification(
       return;
     } catch (swErr) {
       console.warn('[ChatTask] Service Worker showNotification failed, trying window Notification:', swErr);
-      // Fall through to standard constructor
     }
   }
 
-  // 2. Fallback to standard window Notification constructor
   try {
     const n = new Notification(title, notifOptions);
     n.onclick = () => {
@@ -232,7 +302,7 @@ export async function showSystemNotification(
           fn({
             chatId: options.chatId != null ? String(options.chatId) : null,
             taskId: options.taskId != null ? String(options.taskId) : null,
-            tab: options.tab
+            tab: options.tab,
           })
         );
       }
