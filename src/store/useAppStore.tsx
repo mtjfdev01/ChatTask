@@ -536,6 +536,28 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     activeChatIdRef.current = activeChatId;
   }, [activeChatId]);
 
+  // Ref is synced from activeMobileTab state declared later in this provider.
+  const activeMobileTabRef = useRef<ActiveTab>('chats');
+
+  /** Blue ticks only when this chat is open on screen (not list / other chat / other tab / background). */
+  const isActivelyViewingChat = useCallback((chatId: string | null | undefined) => {
+    if (!chatId) return false;
+    if (String(activeChatIdRef.current) !== String(chatId)) return false;
+    if (activeMobileTabRef.current !== 'chats') return false;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return false;
+    return true;
+  }, []);
+
+  const markChatReadIfViewing = useCallback(
+    (chatId: string | null | undefined, userId?: string) => {
+      const uid = userId || currentUserId;
+      if (!chatId || !uid) return;
+      if (!isActivelyViewingChat(chatId)) return;
+      dmsApi.markConversationRead(chatId, uid).catch(() => {});
+    },
+    [currentUserId, isActivelyViewingChat]
+  );
+
   const mergeFetchedMessages = useCallback(
     async (chatId: string, userId?: string) => {
       const uid = userId || currentUserId;
@@ -574,6 +596,8 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         }
         return chatId;
       });
+      // Keep ref in sync immediately so read-receipt guards see the opened chat
+      activeChatIdRef.current = chatId;
       dmsApi.setActiveChatId(chatId);
       if (typeof window !== 'undefined') {
         localStorage.removeItem('dmstask_persisted_active_chat_id');
@@ -585,7 +609,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         mergeFetchedMessages(chatId, currentUserId);
 
         if (currentUserId) {
-          // Optimistic instant unread badge clear
+          // Optimistic instant unread badge clear — read receipt only for this opened chat
           setChats((prev) =>
             prev.map((c) =>
               c.id === chatId
@@ -600,11 +624,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 : c
             )
           );
-          dmsApi.markConversationRead(chatId, currentUserId).catch(() => {});
+          markChatReadIfViewing(chatId, currentUserId);
         }
       }
     },
-    [currentUserId, mergeFetchedMessages]
+    [currentUserId, mergeFetchedMessages, markChatReadIfViewing]
   );
 
   /**
@@ -829,6 +853,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   // Navigation & View Mode
   const [activeMobileTab, setActiveMobileTab] = useState<ActiveTab>('chats');
+  useEffect(() => {
+    activeMobileTabRef.current = activeMobileTab;
+  }, [activeMobileTab]);
   const [deviceView, setDeviceView] = useState<DeviceView>('responsive');
 
   // Notifications - persistent
@@ -1381,17 +1408,19 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           });
         }
 
-        // If the user is currently viewing the conversation, mark incoming messages as read
-        const currentActiveChat = activeChatIdRef.current;
-        if (currentActiveChat && currentUserId) {
-          const hasUnreadIncoming = delta.messages.some(
-            (m) =>
-              m.chatId === currentActiveChat &&
-              String(m.senderId) !== String(currentUserId) &&
-              (!m.readBy || !m.readBy[currentUserId])
-          );
-          if (hasUnreadIncoming) {
-            dmsApi.markConversationRead(currentActiveChat, currentUserId).catch(() => {});
+        // Mark read only if that chat is actually open on the chats screen
+        if (currentUserId) {
+          const viewingChatId = activeChatIdRef.current;
+          if (isActivelyViewingChat(viewingChatId)) {
+            const hasUnreadIncoming = delta.messages.some(
+              (m) =>
+                m.chatId === viewingChatId &&
+                String(m.senderId) !== String(currentUserId) &&
+                (!m.readBy || !m.readBy[currentUserId])
+            );
+            if (hasUnreadIncoming) {
+              markChatReadIfViewing(viewingChatId, currentUserId);
+            }
           }
         }
 
@@ -1441,7 +1470,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     return () => {
       unsubscribe();
     };
-  }, [refreshDmsData, softSyncDmsData, currentUserId, hasBootCache]);
+  }, [refreshDmsData, softSyncDmsData, currentUserId, hasBootCache, isActivelyViewingChat, markChatReadIfViewing]);
 
   // App foreground/background visibility — drives delivery ticks vs VAPID push
   useEffect(() => {
@@ -1592,7 +1621,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
 
         const isOtherSender = String(decryptedMsg.senderId) !== String(currentUserId);
-        const isCurrentChat = activeChatIdRef.current === msgChatId;
+        const isCurrentChat = isActivelyViewingChat(msgChatId);
 
         /**
          * Real-time Conversation Preview & Unread Count Update:
@@ -1637,7 +1666,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 currentUnread[String(currentUserId)] ??
                 0
               );
-              const nextCount = isOtherSender && !isCurrentChat ? prevCount + 1 : 0;
+              const nextCount = isOtherSender && !isCurrentChat ? prevCount + 1 : isOtherSender ? 0 : prevCount;
               const newUnread = {
                 ...currentUnread,
                 [currentUserId]: nextCount,
@@ -1660,10 +1689,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           });
         });
 
-        // Auto receipts & Background System Notifications
+        // Delivered while on list / other chat; blue ticks only when this chat is open
         if (isOtherSender) {
-          if (activeChatIdRef.current === msgChatId) {
-            dmsApi.markConversationRead(msgChatId, currentUserId).catch(() => {});
+          if (isActivelyViewingChat(msgChatId)) {
+            markChatReadIfViewing(msgChatId, currentUserId);
           } else {
             dmsApi.markConversationDelivered(msgChatId, currentUserId).catch(() => {});
           }
@@ -1775,7 +1804,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setChats((prev) =>
           prev.map((c) => {
             if (c.id === targetChatId) {
-              const isCurrentChat = activeChatIdRef.current === targetChatId;
+              const isCurrentChat = isActivelyViewingChat(targetChatId);
               // If the user has this chat actively open on this screen, keep unread at 0
               const effectiveCount = isCurrentChat ? 0 : count;
               const updatedUnread = {
@@ -1785,32 +1814,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 [String(targetUserId)]: effectiveCount,
               };
 
-              // If other user in direct chat read their messages (unread count is 0),
-              // update lastMessage status to 'read' as well
-              const isOtherUserRead =
-                targetUserId &&
-                String(targetUserId) !== String(currentUserId) &&
-                effectiveCount === 0;
-
-              let updatedLastMessage = c.lastMessage;
-              if (
-                isOtherUserRead &&
-                c.lastMessage &&
-                String(c.lastMessage.senderId) === String(currentUserId)
-              ) {
-                updatedLastMessage = {
-                  ...c.lastMessage,
-                  status: 'read' as const,
-                  readBy: {
-                    ...(c.lastMessage.readBy || {}),
-                    [targetUserId]: new Date().toISOString(),
-                  },
-                };
-              }
-
+              // Do not infer blue ticks from unread==0 — wait for receipt_update status:'read'
               return {
                 ...c,
-                lastMessage: updatedLastMessage,
                 unreadCounts: updatedUnread,
               };
             }
@@ -1826,7 +1832,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setChats((prev) =>
           prev.map((c) => {
             if (c.id === payload.conversationId) {
-              const isCurrentChat = activeChatIdRef.current === payload.conversationId;
+              const isCurrentChat = isActivelyViewingChat(payload.conversationId);
               let updatedUnread = c.unreadCounts || {};
               if (payload.unreadCounts) {
                 updatedUnread = { ...updatedUnread, ...payload.unreadCounts };
@@ -2124,7 +2130,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       typingTimeoutsRef.current.forEach((t) => clearTimeout(t));
       typingTimeoutsRef.current.clear();
     };
-  }, [isAuthenticated, currentUserId, users, addToast]);
+  }, [isAuthenticated, currentUserId, users, addToast, isActivelyViewingChat, markChatReadIfViewing]);
 
 
 

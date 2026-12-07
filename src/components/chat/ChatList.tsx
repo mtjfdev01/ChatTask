@@ -408,10 +408,8 @@ export const ChatList: React.FC = () => {
                                 (id) => String(id) !== String(currentUser.id)
                               );
 
-                              // Authoritative read detection:
-                              // 1. Direct status is 'read' on lastMessage or latestMsg
-                              // 2. readBy map has entries from other users
-                              // 3. For direct chats, the other user has 0 unread messages in chat.unreadCounts
+                              // Blue ticks only from real read receipts — never infer from unreadCounts
+                              // (recipient unread can be 0 while they are only on the chat list).
                               const isRead =
                                 chat.lastMessage?.status === 'read' ||
                                 (latestMsg && latestMsg.status === 'read') ||
@@ -420,16 +418,7 @@ export const ChatList: React.FC = () => {
                                     Object.keys(chat.lastMessage.readBy).some((uid) => String(uid) !== String(currentUser.id))) ||
                                   (latestMsg?.readBy &&
                                     Object.keys(latestMsg.readBy).some((uid) => String(uid) !== String(currentUser.id)))
-                                ) ||
-                                (chat.type === 'direct' &&
-                                  chat.lastMessage?.status !== 'sent' &&
-                                  otherParticipants.length > 0 &&
-                                  otherParticipants.every(
-                                    (pid) =>
-                                      chat.unreadCounts != null &&
-                                      Object.prototype.hasOwnProperty.call(chat.unreadCounts, pid) &&
-                                      Number(chat.unreadCounts[pid]) === 0
-                                  ));
+                                );
 
                               const isDelivered =
                                 isRead ||
