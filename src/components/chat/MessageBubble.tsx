@@ -323,16 +323,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
         {/* Message Container */}
         <div className="relative group/bubble min-w-[120px]">
-          {/* Sender Name in Group Chat */}
-          {!isOwn && sender && (
-            <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-0.5 ml-1">
-              {sender.name}
-              <span className="text-[10px] font-normal text-slate-400 dark:text-slate-500 ml-1.5">
-                {sender.department}
-              </span>
-            </p>
-          )}
-
           {/* Main Bubble Box with Click, Context Menu (Right-Click) and Touch (Long-Press) Handlers */}
           <div
             onClick={handleBubbleClick}
