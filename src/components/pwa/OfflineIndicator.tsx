@@ -16,9 +16,8 @@ export const OfflineIndicator: React.FC = () => {
       setIsOnline(true);
       setShowReconnectedBanner(true);
 
-      // Reconnect chat socket & refresh data
+      // Socket/push carry live updates — avoid wiping cache with a full reload
       chatSocket.reconnect();
-      refreshDmsData();
 
       const timer = setTimeout(() => {
         setShowReconnectedBanner(false);

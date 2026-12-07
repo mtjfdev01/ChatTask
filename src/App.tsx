@@ -115,21 +115,19 @@ const MainAppContent: React.FC = () => {
     setActiveMobileTab,
     setActiveChatId,
     navigateToTask,
-    refreshDmsData,
   } = useAppStore();
 
-  // Background auto-reconnect and data sync on network restoration
+  // Reconnect socket only — live updates come from WS / push, not a full REST reload
   useEffect(() => {
     const handleOnline = () => {
       chatSocket.reconnect();
-      refreshDmsData();
     };
 
     window.addEventListener('online', handleOnline);
     return () => {
       window.removeEventListener('online', handleOnline);
     };
-  }, [refreshDmsData]);
+  }, []);
 
   useEffect(() => {
     // 1. Initial URL search params (e.g. from PWA shortcuts /?tab=tasks or notification deep links)

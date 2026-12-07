@@ -20,7 +20,7 @@ import {
 import { dmsApi, getDepartmentMeta, DepartmentMeta } from '../services/dmsApi';
 import { e2eeCrypto } from '../services/e2eeCrypto';
 import { chatSocket } from '../services/chatSocket';
-import { useInactivityTimeout, INACTIVITY_TIMEOUT_MS, LAST_ACTIVITY_KEY } from '../hooks/useInactivityTimeout';
+import { useInactivityTimeout, LAST_ACTIVITY_KEY } from '../hooks/useInactivityTimeout';
 import { showSystemNotification } from '../services/serviceWorkerRegistration';
 import {
   disablePushNotifications,
@@ -393,25 +393,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [lastSyncTimestamp, setLastSyncTimestamp] = useState<number | null>(null);
   const dmsRefreshRequestIdRef = useRef(0);
 
-  // Authentication & session state
+  // Authentication & session state — stay logged in until manual logout
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('dms_token');
-      if (!token) return false;
-      const lastActivity = localStorage.getItem(LAST_ACTIVITY_KEY);
-      if (lastActivity) {
-        const parsed = parseInt(lastActivity, 10);
-        if (!isNaN(parsed) && parsed > 0 && Date.now() - parsed >= INACTIVITY_TIMEOUT_MS) {
-          // Stale session: 15+ minutes of inactivity occurred while closed
-          localStorage.removeItem('dms_token');
-          localStorage.removeItem('dms_user_email');
-          localStorage.removeItem('dmstask_persisted_user_id');
-          localStorage.removeItem('dmstask_is_authenticated');
-          localStorage.removeItem(LAST_ACTIVITY_KEY);
-          return false;
-        }
-      }
-      return true;
+      return Boolean(localStorage.getItem('dms_token'));
     }
     return false;
   });
@@ -1191,6 +1176,65 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
   }, [currentUserId, addToast]);
 
+  /**
+   * Light sync used when local cache already hydrated the UI.
+   * Relies on Socket.IO / push for live updates; does not wipe message cache.
+   */
+  const softSyncDmsData = useCallback(async () => {
+    const syncUserId = currentUserId;
+    const currentToken = dmsApi.getToken();
+    if (!currentToken || !syncUserId) return;
+
+    try {
+      await dmsApi.ensureAuthenticated();
+      setIsAuthenticated(true);
+      setIsDmsConnected(true);
+
+      const [fetchedUsers, fetchedConversations] = await Promise.all([
+        dmsApi.fetchUsers().catch(() => []),
+        dmsApi.fetchConversations(syncUserId, false).catch(() => null),
+      ]);
+
+      if (fetchedUsers && fetchedUsers.length > 0) {
+        setUsers(fetchedUsers);
+      }
+
+      if (fetchedConversations) {
+        const uid = String(syncUserId);
+        const authorizedConvs = fetchedConversations.filter((c) => {
+          if (c.type === 'direct') {
+            return c.participantIds?.map(String).includes(uid);
+          }
+          if (c.type === 'group') {
+            return (
+              c.participantIds?.map(String).includes(uid) ||
+              c.adminIds?.map(String).includes(uid)
+            );
+          }
+          if (c.type === 'channel' || c.type === 'announcement') {
+            if (!c.participantIds || c.participantIds.length === 0) return true;
+            return c.participantIds.map(String).includes(uid);
+          }
+          return c.participantIds?.map(String).includes(uid);
+        });
+
+        setChats((prev) => {
+          const byId = new Map(prev.map((c) => [c.id, c]));
+          for (const c of authorizedConvs) {
+            const existing = byId.get(c.id);
+            byId.set(c.id, existing ? { ...existing, ...c } : c);
+          }
+          return Array.from(byId.values());
+        });
+      }
+    } catch (err: any) {
+      console.warn('Soft sync warning:', err?.message);
+      if (err?.message?.includes('401') || err?.message?.includes('Unauthorized')) {
+        setIsAuthenticated(false);
+      }
+    }
+  }, [currentUserId]);
+
   // Dynamic Real-Time Live Sync with ERP-Task & DMS without page refresh/reload
   useEffect(() => {
     // Initialize E2EE identity keypair for active user
@@ -1200,8 +1244,28 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       });
     }
 
-    // Initial fetch on mount
-    refreshDmsData();
+    // Prefer cached chats/messages on open; only full-refresh when cache is empty
+    let hasCachedUi = false;
+    if (typeof window !== 'undefined') {
+      try {
+        const cachedChats = localStorage.getItem('dmstask_persisted_chats');
+        const cachedMsgs = localStorage.getItem(MESSAGE_CACHE_KEY);
+        hasCachedUi =
+          Boolean(cachedChats && cachedChats !== '[]') ||
+          Boolean(cachedMsgs && cachedMsgs !== '{}');
+      } catch {
+        hasCachedUi = false;
+      }
+    }
+
+    if (hasCachedUi && Boolean(dmsApi.getToken())) {
+      setIsLoadingDms(false);
+      setIsInitialSyncDone(true);
+      setIsDmsConnected(true);
+      softSyncDmsData();
+    } else {
+      refreshDmsData();
+    }
 
     // Inform dmsApi of active user and chat
     dmsApi.setCurrentUserId(currentUserId);
@@ -1324,7 +1388,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     return () => {
       unsubscribe();
     };
-  }, [refreshDmsData, currentUserId]);
+  }, [refreshDmsData, softSyncDmsData, currentUserId]);
 
   // Synchronize socket conversation room membership with activeChatId
   useEffect(() => {
@@ -1474,8 +1538,14 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     unsubs.push(
       chatSocket.on('receipt_update', (payload: any) => {
         if (!payload) return;
-        const { conversationId, chatId, messageId, status, userId, timestamp } = payload;
+        const { conversationId, chatId, messageId, messageIds, status, userId, timestamp } = payload;
         const targetCid = conversationId || chatId;
+        const idSet =
+          Array.isArray(messageIds) && messageIds.length > 0
+            ? new Set(messageIds.map(String))
+            : messageId
+              ? new Set([String(messageId)])
+              : null;
 
         setMessagesByChatId((prev) => {
           let hasChange = false;
@@ -1485,7 +1555,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
             const list = nextMap[cid];
             let listChanged = false;
             const updatedList: ChatMessage[] = list.map((m) => {
-              if (messageId && m.id !== messageId) return m;
+              if (idSet && !idSet.has(String(m.id))) return m;
+              // Without explicit ids, only upgrade own outbound messages awaiting receipt
+              if (!idSet && String(m.senderId) === String(userId)) return m;
               if (status === 'read') {
                 const readBy = { ...(m.readBy || {}), [userId]: timestamp };
                 const deliveredTo = { ...(m.deliveredTo || {}), [userId]: timestamp };
@@ -1987,33 +2059,13 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
   }, [addToast, setActiveChatId]);
 
-  // Automatic inactivity timeout handler (triggered after 15 consecutive minutes of no manual user interaction)
+  // Cross-tab logout only (no inactivity auto-logout)
   const handleInactivityTimeout = useCallback(async () => {
-    console.warn('[Inactivity] 15 consecutive minutes of inactivity detected. Expiring session and redirecting to login...');
     try {
-      // 1. Mark presence as offline locally
-      if (currentUserId) {
-        setOnlineUserIds((prev) => {
-          const next = new Set(prev);
-          next.delete(String(currentUserId));
-          return next;
-        });
-        setLastSeenMap((prev) => ({
-          ...prev,
-          [String(currentUserId)]: new Date().toISOString(),
-        }));
-      }
-
-      // 2. Disconnect Socket.IO (notifies backend handleDisconnect and broadcasts user_presence: offline)
       chatSocket.disconnect();
-
-      // 3. Clear client-side cryptographic keys and memory
       e2eeCrypto.clearSession();
-
-      // 4. Securely invalidate authentication token and refresh session on server
       await dmsApi.logout().catch(() => {});
     } finally {
-      // 5. Expire session state, clean storage, and redirect to login page
       setIsAuthenticated(false);
       setLocalCurrentUserId('');
       setActiveChatId(null);
@@ -2029,16 +2081,12 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         localStorage.removeItem('dmstask_is_authenticated');
         localStorage.removeItem(LAST_ACTIVITY_KEY);
       }
-
-      addToast('Session expired due to 15 minutes of inactivity. Please sign in again.', 'warning');
     }
-  }, [currentUserId, addToast, setActiveChatId]);
+  }, [addToast, setActiveChatId]);
 
-  // Active inactivity timeout monitor: reset ONLY on genuine manual user interaction
   useInactivityTimeout({
     isAuthenticated,
     onTimeout: handleInactivityTimeout,
-    timeoutMs: INACTIVITY_TIMEOUT_MS,
   });
 
   // Switch persona & authenticate as selected DMS user
