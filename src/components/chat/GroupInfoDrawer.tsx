@@ -94,7 +94,7 @@ export const GroupInfoDrawer: React.FC = () => {
         </div>
 
         {/* End-to-End Encryption Security Status Card */}
-        <div className="mx-4 my-3 p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50 flex items-start gap-2.5">
+        {/* <div className="mx-4 my-3 p-3 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/50 flex items-start gap-2.5">
           <Lock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
           <div className="text-xs">
             <p className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
@@ -105,7 +105,7 @@ export const GroupInfoDrawer: React.FC = () => {
               Messages and deliverables in this chat are client-side encrypted.
             </p>
           </div>
-        </div>
+        </div> */}
 
         {/* Segmented Tabs */}
         <div className="flex border-b border-slate-200 dark:border-slate-800 px-4 pt-2 bg-white dark:bg-slate-900">
@@ -187,12 +187,12 @@ export const GroupInfoDrawer: React.FC = () => {
                       </div>
                     </div>
 
-                    {isAdmin && (
+                    {/* {isAdmin && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
                         <Shield className="w-3 h-3" />
                         Admin
                       </span>
-                    )}
+                    )} */}
                   </div>
                 );
               })}

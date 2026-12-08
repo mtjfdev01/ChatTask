@@ -397,7 +397,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             }`}
           >
             {/* Three-dot trigger — always pinned to the top-right of the bubble */}
-            <div className="pointer-events-none absolute inset-y-0 right-0 flex items-start justify-end pt-1 pr-1">
+            <div className="pointer-events-none absolute top-0 right-0 z-10">
               <button
                 ref={dotsBtnRef}
                 type="button"
@@ -406,10 +406,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   setShowMenu((prev) => !prev);
                   setShowFullEmojiPicker(false);
                 }}
-                className={`pointer-events-auto p-1 rounded-full transition-all ${
+                className={`pointer-events-auto p-0.5 rounded-full transition-all ${
                   showMenu
-                    ? 'bg-black/10 dark:bg-white/20 text-slate-800 dark:text-white opacity-100'
-                    : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-black/5 dark:hover:bg-white/10 opacity-70 sm:opacity-0 sm:group-hover/bubble:opacity-100'
+                    ? 'text-slate-800 dark:text-white opacity-100'
+                    : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 opacity-0 group-hover/bubble:opacity-100 focus-visible:opacity-100'
                 }`}
                 title="Options: Create Task, Reply, Copy"
                 aria-label="Message options"
@@ -428,7 +428,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             ) : (
               <>
                 {message.forwardedFrom && (
-                  <p className="mb-1 text-[10px] italic text-slate-500 dark:text-slate-400">
+                  <p className="mb-1 pr-5 text-[10px] italic text-slate-500 dark:text-slate-400">
                     Forwarded from {message.forwardedFrom}
                   </p>
                 )}

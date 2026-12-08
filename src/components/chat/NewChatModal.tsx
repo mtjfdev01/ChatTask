@@ -71,6 +71,7 @@ export const NewChatModal: React.FC = () => {
 
   const handleStartConversation = () => {
     if (selectedUserIds.length === 0) return;
+    if (selectedUserIds.length > 1 && !groupName.trim()) return;
 
     if (selectedUserIds.length === 1) {
       // Direct 1:1 chat
@@ -117,9 +118,8 @@ export const NewChatModal: React.FC = () => {
       setActiveChatId(newChatId);
     } else {
       // Group chat
-      const finalName = groupName.trim() || `Team (${selectedUserIds.length + 1} members)`;
       const newChatId = createChat({
-        name: finalName,
+        name: groupName.trim(),
         type: 'group',
         participantIds: selectedUserIds,
         department: currentUser.department,
@@ -129,6 +129,9 @@ export const NewChatModal: React.FC = () => {
 
     setIsNewChatModalOpen(false);
   };
+
+  const canStartConversation =
+    selectedUserIds.length > 0 && (selectedUserIds.length === 1 || Boolean(groupName.trim()));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
@@ -151,7 +154,7 @@ export const NewChatModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Search & Group Name input if > 1 selected */}
+        {/* Search & required group name input if multiple colleagues are selected */}
         <div className="p-4 border-b border-slate-100 dark:border-slate-800 space-y-3">
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
@@ -184,16 +187,24 @@ export const NewChatModal: React.FC = () => {
 
           {selectedUserIds.length > 1 && (
             <div className="animate-in fade-in duration-150">
-              <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                Group Discussion Title
+              <label
+                htmlFor="new-chat-group-name"
+                className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1"
+              >
+                Group name <span className="text-rose-600 dark:text-rose-400">(required)</span>
               </label>
               <input
+                id="new-chat-group-name"
                 type="text"
-                placeholder="e.g. Program Field Verification Team..."
+                placeholder="Enter a name for this group"
                 value={groupName}
                 onChange={(e) => setGroupName(e.target.value)}
+                required
                 className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
               />
+              <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                Choose a name so members can identify this group in their chat list.
+              </p>
             </div>
           )}
         </div>
@@ -290,7 +301,7 @@ export const NewChatModal: React.FC = () => {
             </button>
             <button
               onClick={handleStartConversation}
-              disabled={selectedUserIds.length === 0}
+              disabled={!canStartConversation}
               className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
             >
               <MessageSquare className="w-3.5 h-3.5" />
