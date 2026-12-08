@@ -278,6 +278,37 @@ export const ProfileView: React.FC = () => {
           </div>
         </div>
 
+        {/* Theme Preference */}
+        <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 dark:bg-slate-800">
+                {isDark ? (
+                  <Sun className="w-4 h-4 text-amber-500" />
+                ) : (
+                  <Moon className="w-4 h-4 text-slate-500" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Theme Preference
+                </h3>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Switch between light and dark appearance.
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 text-[11px] font-semibold text-slate-400 capitalize">
+              {isDark ? 'Dark' : 'Light'}
+            </span>
+          </button>
+        </div>
+
         {/* Push Notifications */}
         <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xs space-y-3">
           <div className="flex items-start gap-3">
