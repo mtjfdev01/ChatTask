@@ -106,6 +106,10 @@ class ChatSocketService {
         this.triggerLocalEvent('new_message', msg);
       });
 
+      this.socket.on('message_reaction_updated', (msg: ChatMessage) => {
+        this.triggerLocalEvent('message_reaction_updated', msg);
+      });
+
       this.socket.on('receipt_update', (payload: any) => {
         this.triggerLocalEvent('receipt_update', payload);
       });

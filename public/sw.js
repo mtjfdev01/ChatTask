@@ -1,13 +1,13 @@
 /**
  * ChatTask Progressive Web App (PWA) Service Worker
- * Version: 1.3.1
+ * Version: 1.3.2
  * 
  * SECURITY MANDATE:
  * - NEVER cache authenticated API responses, tokens, or private payloads.
  * - Cache ONLY static app shell assets (HTML, CSS, JS, Fonts, Icons) and offline fallback.
  */
 
-const CACHE_VERSION = 'chattask-v1.3.1';
+const CACHE_VERSION = 'chattask-v1.3.2';
 const STATIC_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BRAND_ICON = '/icons/mtjf-logo-192.png';
@@ -111,11 +111,18 @@ self.addEventListener('fetch', (event) => {
         const networkPromise = fetch(req)
           .then((networkRes) => {
             if (networkRes && networkRes.status === 200) {
-              const resClone = networkRes.clone();
-              caches.open(STATIC_CACHE).then((cache) => {
-                cache.put(req, resClone);
-                cache.put('/index.html', resClone.clone());
-              });
+              const requestResponse = networkRes.clone();
+              const shellResponse = networkRes.clone();
+              caches.open(STATIC_CACHE)
+                .then((cache) =>
+                  Promise.all([
+                    cache.put(req, requestResponse),
+                    cache.put('/index.html', shellResponse),
+                  ])
+                )
+                .catch((err) => {
+                  console.warn('[ChatTask SW] Failed to cache navigation response:', err);
+                });
             }
             return networkRes;
           })
@@ -154,7 +161,10 @@ self.addEventListener('fetch', (event) => {
             });
           }
           return networkRes;
-        }).catch(() => null);
+        }).catch(() => cachedRes || new Response('Resource unavailable while offline', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain' },
+        }));
 
         // Return cached resource immediately if available, otherwise wait for network
         return cachedRes || fetchPromise;
@@ -165,7 +175,13 @@ self.addEventListener('fetch', (event) => {
 
   // 5. Default fallback for other GET requests: Network with Cache Fallback
   event.respondWith(
-    fetch(req).catch(() => caches.match(req))
+    fetch(req).catch(async () => {
+      const cachedResponse = await caches.match(req);
+      return cachedResponse || new Response('Resource unavailable while offline', {
+        status: 503,
+        headers: { 'Content-Type': 'text/plain' },
+      });
+    })
   );
 });
 

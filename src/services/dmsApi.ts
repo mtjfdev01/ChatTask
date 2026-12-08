@@ -439,8 +439,18 @@ function computeMessagesFingerprint(msgs: ChatMessage[]): string {
   if (msgs.length === 0) return '0_empty';
   const latest = msgs[msgs.length - 1];
   const first = msgs[0];
-  const reactionsCount = msgs.reduce((acc, m) => acc + (m.reactions?.length || 0), 0);
-  return `${msgs.length}_${first?.id || ''}_${latest?.id || ''}_${latest?.timestamp || ''}_${reactionsCount}`;
+  const reactionsFingerprint = JSON.stringify(
+    msgs.map((message) => ({
+      id: message.id,
+      reactions: (message.reactions || [])
+        .map((reaction) => ({
+          emoji: reaction.emoji,
+          userIds: [...reaction.userIds].sort(),
+        }))
+        .sort((a, b) => a.emoji.localeCompare(b.emoji)),
+    }))
+  );
+  return `${msgs.length}_${first?.id || ''}_${latest?.id || ''}_${latest?.timestamp || ''}_${reactionsFingerprint}`;
 }
 
 function computeNotificationsFingerprint(notifs: AppNotification[]): string {

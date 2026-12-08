@@ -1586,7 +1586,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         // Append to messagesByChatId
         setMessagesByChatId((prev) => {
           const list = prev[msgChatId] || [];
-          if (list.some((m) => m.id === incomingMsg.id)) {
+          if (list.some((message) => message.id === incomingMsg.id)) {
             return prev;
           }
           return {
@@ -1695,6 +1695,24 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
             });
           }
         }
+      })
+    );
+
+    unsubs.push(
+      chatSocket.on('message_reaction_updated', (updatedMessage: ChatMessage) => {
+        if (!updatedMessage?.chatId || !updatedMessage.id) return;
+        setMessagesByChatId((prev) => {
+          const list = prev[updatedMessage.chatId];
+          if (!list) return prev;
+          const messageIndex = list.findIndex((message) => message.id === updatedMessage.id);
+          if (messageIndex === -1) return prev;
+          const updatedList = [...list];
+          updatedList[messageIndex] = {
+            ...updatedList[messageIndex],
+            reactions: updatedMessage.reactions || [],
+          };
+          return { ...prev, [updatedMessage.chatId]: updatedList };
+        });
       })
     );
 
@@ -2497,41 +2515,18 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   // React to message
   const reactToMessage = useCallback(
     (messageId: string, emoji: string) => {
-      setMessages((prev) =>
-        prev.map((msg) => {
-          if (msg.id !== messageId) return msg;
-
-          const currentReactions = msg.reactions || [];
-          const existingReaction = currentReactions.find((r) => r.emoji === emoji);
-
-          let updatedReactions;
-          if (existingReaction) {
-            if (existingReaction.userIds.includes(currentUser.id)) {
-              const newUserIds = existingReaction.userIds.filter((id) => id !== currentUser.id);
-              if (newUserIds.length === 0) {
-                updatedReactions = currentReactions.filter((r) => r.emoji !== emoji);
-              } else {
-                updatedReactions = currentReactions.map((r) =>
-                  r.emoji === emoji ? { ...r, userIds: newUserIds } : r
-                );
-              }
-            } else {
-              updatedReactions = currentReactions.map((r) =>
-                r.emoji === emoji ? { ...r, userIds: [...r.userIds, currentUser.id] } : r
-              );
-            }
-          } else {
-            updatedReactions = [...currentReactions, { emoji, userIds: [currentUser.id] }];
-          }
-
-          return { ...msg, reactions: updatedReactions };
+      dmsApi
+        .reactToChatMessage(messageId, emoji, currentUser.id)
+        .then((updatedMessage) => {
+          setMessages((prev) =>
+            prev.map((message) =>
+              message.id === updatedMessage.id ? { ...message, ...updatedMessage } : message
+            )
+          );
         })
-      );
-
-      // Persist reaction to ERP-Task backend
-      dmsApi.reactToChatMessage(messageId, emoji, currentUser.id).catch((err) => {
-        console.error('Failed to persist reaction to DMS backend:', err?.message);
-      });
+        .catch((err) => {
+          console.error('Failed to persist reaction to DMS backend:', err?.message);
+        });
     },
     [currentUser.id]
   );
