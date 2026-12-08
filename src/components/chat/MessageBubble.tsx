@@ -19,8 +19,6 @@ import {
   Calendar,
   Sparkles,
   ExternalLink,
-  Lock,
-  ShieldAlert,
 } from 'lucide-react';
 import { ForwardMessageModal } from './ForwardMessageModal';
 import { EmojiPicker } from './EmojiPicker';
@@ -99,6 +97,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isSystem = message.senderId === 'system' && message.type === 'system';
   const isTaskCard = message.type === 'task_card';
   const isDeletedForEveryone = Boolean(message.deletedForEveryone || message.isDeleted);
+  const isUnavailableLegacyMessage =
+    message.text.startsWith('e2ee:v1:') ||
+    message.text.includes('🔒 [End-to-End Encrypted Message');
   const DELETE_FOR_EVERYONE_WINDOW_MS = 48 * 60 * 60 * 1000;
   const sentAtMs = new Date(message.timestamp).getTime();
   const canDeleteForEveryone =
@@ -446,14 +447,14 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 )}
 
                 {/* Attachment preview if present */}
-                {message.attachment && message.type !== 'voice' && (
+                {!isUnavailableLegacyMessage && message.attachment && message.type !== 'voice' && (
                   <div onClick={(e) => e.stopPropagation()}>
                     <AttachmentPreview attachment={message.attachment} isOwn={isOwn} />
                   </div>
                 )}
 
                 {/* Voice Note if present */}
-                {message.type === 'voice' && (
+                {!isUnavailableLegacyMessage && message.type === 'voice' && (
                   <div onClick={(e) => e.stopPropagation()}>
                     <VoiceNotePlayer src={message.attachment?.url} duration={message.voiceDuration} isOwn={isOwn} />
                   </div>
@@ -461,15 +462,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
                 {/* Text content (with right padding so it doesn't overlap the 3-dots button) */}
                 {message.text && (
-                  message.text.includes('🔒 [End-to-End Encrypted Message') ? (
-                    <div className="p-2.5 my-1 rounded-lg bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2 shadow-2xs">
-                      <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="font-semibold">{message.text}</p>
-                        <p className="text-[10px] text-amber-700/80 dark:text-amber-400/80 mt-0.5">
-                          This private conversation is encrypted with client-side keys. Only active participants can read it.
-                        </p>
-                      </div>
+                  isUnavailableLegacyMessage ? (
+                    <div className="p-2.5 my-1 rounded-lg bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
+                      This message was encrypted before encryption was disabled and cannot be displayed.
                     </div>
                   ) : (
                     <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words pr-4">
@@ -507,11 +502,6 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 isOwn ? 'text-emerald-800/80 dark:text-emerald-200/80' : 'text-slate-400 dark:text-slate-500'
               }`}
             >
-              {(message.isEncrypted || message.text?.startsWith('e2ee:')) && (
-                <span title="End-to-End Encrypted" className="opacity-75 inline-flex items-center mr-0.5">
-                  <Lock className="w-2.5 h-2.5" />
-                </span>
-              )}
               <span>{formatTime(message.timestamp)}</span>
               {isOwn && (() => {
                 const isRead =
@@ -661,50 +651,54 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleCreateTaskFromMessage}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors font-bold group/btn"
-                >
-                  <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 flex items-center justify-center shrink-0 text-emerald-700 dark:text-emerald-400 group-hover/btn:scale-110 transition-transform">
-                    <PlusSquare className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="block text-xs font-bold leading-tight">Create Task</span>
-                    <span className="block text-[10px] text-slate-400 dark:text-slate-500 font-normal leading-tight truncate">
-                      Convert message into deliverable
-                    </span>
-                  </div>
-                </button>
+                {!isUnavailableLegacyMessage && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCreateTaskFromMessage}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors font-bold group/btn"
+                    >
+                      <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 flex items-center justify-center shrink-0 text-emerald-700 dark:text-emerald-400 group-hover/btn:scale-110 transition-transform">
+                        <PlusSquare className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className="block text-xs font-bold leading-tight">Create Task</span>
+                        <span className="block text-[10px] text-slate-400 dark:text-slate-500 font-normal leading-tight truncate">
+                          Convert message into deliverable
+                        </span>
+                      </div>
+                    </button>
 
-                <div className="h-px bg-slate-100 dark:bg-slate-800/80 my-1" />
+                    <div className="h-px bg-slate-100 dark:bg-slate-800/80 my-1" />
 
-                <button
-                  type="button"
-                  onClick={handleReply}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
-                >
-                  <Reply className="w-4 h-4 text-slate-400" />
-                  <span>Reply</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={handleReply}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                    >
+                      <Reply className="w-4 h-4 text-slate-400" />
+                      <span>Reply</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={handleOpenForward}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
-                >
-                  <Forward className="w-4 h-4 text-slate-400" />
-                  <span>Forward</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenForward}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                    >
+                      <Forward className="w-4 h-4 text-slate-400" />
+                      <span>Forward</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={handleCopyText}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
-                >
-                  <Copy className="w-4 h-4 text-slate-400" />
-                  <span>Copy Message</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyText}
+                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                    >
+                      <Copy className="w-4 h-4 text-slate-400" />
+                      <span>Copy Message</span>
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"

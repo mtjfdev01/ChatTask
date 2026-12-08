@@ -18,7 +18,6 @@ import {
 } from '../types';
 // SEED data completely removed - ERP-Task APIs and PostgreSQL database are the single source of truth.
 import { dmsApi, getDepartmentMeta, DepartmentMeta } from '../services/dmsApi';
-import { e2eeCrypto } from '../services/e2eeCrypto';
 import { chatSocket } from '../services/chatSocket';
 import { useInactivityTimeout, LAST_ACTIVITY_KEY } from '../hooks/useInactivityTimeout';
 import {
@@ -44,6 +43,14 @@ const MAX_CACHED_MESSAGES_PER_CHAT = 25;
 const MAX_CACHED_MESSAGE_CHARS = 24_000;
 const MAX_MESSAGE_CACHE_CHARS = 350_000;
 let hasWarnedAboutMessageCache = false;
+
+function isLegacyEncryptedMessageText(text?: string): boolean {
+  return Boolean(
+    text &&
+      (text.startsWith('e2ee:v1:') ||
+        text.includes('🔒 [End-to-End Encrypted Message'))
+  );
+}
 
 function isMessageCache(value: unknown): value is Record<string, ChatMessage[]> {
   return (
@@ -82,10 +89,7 @@ function compactMessageCache(
       }
 
       const attachmentUrl = message.attachment?.url;
-      if (
-        (attachmentUrl && (/^(data:|blob:)/i.test(attachmentUrl) || attachmentUrl.length > 4096)) ||
-        (message.rawCiphertext && message.rawCiphertext.length > MAX_CACHED_MESSAGE_CHARS)
-      ) {
+      if (attachmentUrl && (/^(data:|blob:)/i.test(attachmentUrl) || attachmentUrl.length > 4096)) {
         continue;
       }
 
@@ -494,21 +498,12 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed) && parsed.length > 0) {
             return parsed.map((c) => {
-              if (c.lastMessage?.text && /encrypted|e2ee:|🔒|🔐/i.test(c.lastMessage.text)) {
+              if (isLegacyEncryptedMessageText(c.lastMessage?.text)) {
                 return {
                   ...c,
                   lastMessage: {
                     ...c.lastMessage,
-                    text:
-                      c.lastMessage.type === 'voice'
-                        ? 'Voice message'
-                        : c.lastMessage.type === 'image'
-                        ? 'Photo'
-                        : c.lastMessage.type === 'document'
-                        ? 'Attachment'
-                        : c.lastMessage.type === 'task_card'
-                        ? 'Task'
-                        : '',
+                    text: 'Unavailable message',
                   },
                 };
               }
@@ -586,11 +581,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       try {
         const fetched = await dmsApi.fetchMessages(chatId, 50, uid);
         if (!fetched || fetched.length === 0) return;
-        const decrypted = await e2eeCrypto.decryptMessages(fetched);
         setMessagesByChatId((prev) => {
           const existing = prev[chatId] || [];
           const byId = new Map(existing.map((m) => [m.id, m]));
-          for (const m of decrypted) {
+          for (const m of fetched) {
             byId.set(m.id, m);
           }
           const merged = Array.from(byId.values()).sort(
@@ -736,11 +730,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         if (!older || older.length === 0) {
           setHasMoreOlderMessages((prev) => ({ ...prev, [chatId]: false }));
         } else {
-          const decrypted = await e2eeCrypto.decryptMessages(older);
           setMessagesByChatId((prev) => {
             const existing = prev[chatId] || [];
             const existingIds = new Set(existing.map((m) => m.id));
-            const newUnique = decrypted.filter((m) => !existingIds.has(m.id));
+            const newUnique = older.filter((m) => !existingIds.has(m.id));
             return {
               ...prev,
               [chatId]: [...newUnique, ...existing],
@@ -980,7 +973,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 isDeleted: true,
                 deletedAt: nowIso,
                 deletedBy: userId,
-                isEncrypted: false,
               }
             : m
         ),
@@ -1076,15 +1068,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       // Ensure authenticated with DMS
       await dmsApi.ensureAuthenticated();
       setIsAuthenticated(true);
-
-      // Ensure active user E2EE identity key is ready BEFORE decrypting messages
-      if (syncUserId && e2eeCrypto.isSupported()) {
-        try {
-          await e2eeCrypto.initUser(syncUserId);
-        } catch (e2eErr) {
-          console.warn('E2EE init warning:', e2eErr);
-        }
-      }
 
       // Fetch Departments, Users, Tasks, Conversations, Active Chat Messages, and Notifications concurrently from ERP-Task backend
       const [fetchedDepts, fetchedUsers, fetchedTasks, fetchedConversations, fetchedMessages, fetchedNotifications] = await Promise.all([
@@ -1195,12 +1178,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
         }
 
-        const decryptedMessages = e2eeCrypto.isSupported()
-          ? await e2eeCrypto.decryptMessages(fetchedMessages)
-          : fetchedMessages;
         setMessagesByChatId((prev) => ({
           ...prev,
-          [activeChatId]: decryptedMessages,
+          [activeChatId]: fetchedMessages,
         }));
         setHasMoreOlderMessages((prev) => ({
           ...prev,
@@ -1222,9 +1202,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
       if (
         !err?.message?.includes('permissions') &&
-        !err?.message?.includes('Forbidden') &&
-        !err?.message?.includes('crypto') &&
-        !err?.message?.includes('Cryptography')
+        !err?.message?.includes('Forbidden')
       ) {
         addToast(`System Notice: ${err?.message || 'Connecting to backend...'}`, 'warning');
       }
@@ -1323,13 +1301,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   // Dynamic Real-Time Live Sync with ERP-Task & DMS without page refresh/reload
   useEffect(() => {
-    // Initialize E2EE identity keypair for active user
-    if (currentUserId && e2eeCrypto.isSupported()) {
-      e2eeCrypto.initUser(currentUserId).catch((err) => {
-        console.warn('Failed to initialize E2EE identity for user:', err);
-      });
-    }
-
     // Prefer cached chats/messages on open; only full-refresh when cache is empty.
     // Run once per mount session to avoid splash flicker on userId remaps.
     if (!bootstrappedRef.current) {
@@ -1434,26 +1405,19 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
         }
 
-        const decryptPromise = e2eeCrypto.isSupported()
-          ? e2eeCrypto.decryptMessages(delta.messages)
-          : Promise.resolve(delta.messages);
-        decryptPromise.then((decryptedDelta) => {
-          setMessagesByChatId((prev) => {
-            const next = { ...prev };
-            for (const dm of decryptedDelta) {
-              const list = next[dm.chatId] ? [...next[dm.chatId]] : [];
-              const idx = list.findIndex((m) => m.id === dm.id);
-              if (idx >= 0) {
-                list[idx] = dm;
-              } else {
-                list.push(dm);
-              }
-              next[dm.chatId] = list;
+        setMessagesByChatId((prev) => {
+          const next = { ...prev };
+          for (const message of delta.messages || []) {
+            const list = next[message.chatId] ? [...next[message.chatId]] : [];
+            const idx = list.findIndex((m) => m.id === message.id);
+            if (idx >= 0) {
+              list[idx] = message;
+            } else {
+              list.push(message);
             }
-            return next;
-          });
-        }).catch((err) => {
-          console.warn('Delta message decryption error:', err);
+            next[message.chatId] = list;
+          }
+          return next;
         });
       }
 
@@ -1610,27 +1574,28 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     // 1. New Message received in real-time via Socket.IO
     unsubs.push(
-      chatSocket.on('new_message', async (rawMsg: any) => {
+      chatSocket.on('new_message', (rawMsg: any) => {
         if (!rawMsg || !rawMsg.chatId) return;
         const msgChatId = rawMsg.chatId;
 
-        // Decrypt incoming message
-        const [decryptedMsg] = await e2eeCrypto.decryptMessages([rawMsg]);
-        if (!decryptedMsg) return;
+        const incomingMsg = rawMsg;
+        const messagePreview = isLegacyEncryptedMessageText(incomingMsg.text)
+          ? 'Unavailable message'
+          : incomingMsg.text || (incomingMsg.voiceDuration ? 'Voice message' : 'Shared an attachment');
 
         // Append to messagesByChatId
         setMessagesByChatId((prev) => {
           const list = prev[msgChatId] || [];
-          if (list.some((m) => m.id === decryptedMsg.id)) {
+          if (list.some((m) => m.id === incomingMsg.id)) {
             return prev;
           }
           return {
             ...prev,
-            [msgChatId]: [...list, decryptedMsg],
+            [msgChatId]: [...list, incomingMsg],
           };
         });
 
-        const isOtherSender = String(decryptedMsg.senderId) !== String(currentUserId);
+        const isOtherSender = String(incomingMsg.senderId) !== String(currentUserId);
         const isCurrentChat = isActivelyViewingChat(msgChatId);
 
         /**
@@ -1650,19 +1615,19 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
               name: rawMsg.conversationName || `Chat`,
               type: rawMsg.conversationType || (rawMsg.participantIds?.length > 2 ? 'group' : 'direct'),
               avatarBg: 'bg-indigo-600',
-              participantIds: rawMsg.participantIds || [String(currentUserId), String(decryptedMsg.senderId)],
-              adminIds: [String(decryptedMsg.senderId)],
+              participantIds: rawMsg.participantIds || [String(currentUserId), String(incomingMsg.senderId)],
+              adminIds: [String(incomingMsg.senderId)],
               unreadCounts: {
                 [currentUserId]: isOtherSender && !isCurrentChat ? 1 : 0,
                 [String(currentUserId)]: isOtherSender && !isCurrentChat ? 1 : 0,
               },
               isDraft: false,
               lastMessage: {
-                text: decryptedMsg.text || (decryptedMsg.voiceDuration ? 'Voice message' : 'Shared an attachment'),
-                timestamp: decryptedMsg.timestamp,
-                senderId: decryptedMsg.senderId,
-                type: decryptedMsg.type,
-                status: decryptedMsg.status,
+                text: messagePreview,
+                timestamp: incomingMsg.timestamp,
+                senderId: incomingMsg.senderId,
+                type: incomingMsg.type,
+                status: incomingMsg.status,
               },
             };
             return [newChatFromMessage, ...prev];
@@ -1686,11 +1651,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 ...c,
                 isDraft: false,
                 lastMessage: {
-                  text: decryptedMsg.text || (decryptedMsg.voiceDuration ? 'Voice message' : 'Shared an attachment'),
-                  timestamp: decryptedMsg.timestamp,
-                  senderId: decryptedMsg.senderId,
-                  type: decryptedMsg.type,
-                  status: decryptedMsg.status,
+                  text: messagePreview,
+                  timestamp: incomingMsg.timestamp,
+                  senderId: incomingMsg.senderId,
+                  type: incomingMsg.type,
+                  status: incomingMsg.status,
                 },
                 unreadCounts: newUnread,
               };
@@ -1707,11 +1672,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
             dmsApi.markConversationDelivered(msgChatId, currentUserId).catch(() => {});
           }
 
-          const sender = users.find((u) => String(u.id) === String(decryptedMsg.senderId));
+          const sender = users.find((u) => String(u.id) === String(incomingMsg.senderId));
           const senderName = sender ? sender.name : (rawMsg.senderName || 'New message');
-          const previewText = decryptedMsg.text
-            ? (decryptedMsg.text.length > 80 ? decryptedMsg.text.slice(0, 80) + '...' : decryptedMsg.text)
-            : (decryptedMsg.voiceDuration ? 'Voice message' : 'Shared an attachment');
+          const previewText = messagePreview.length > 80
+            ? messagePreview.slice(0, 80) + '...'
+            : messagePreview;
 
           if (typeof document !== 'undefined' && !isCurrentChat && !document.hidden) {
             addToast(`${senderName}: ${previewText}`, 'info');
@@ -1721,7 +1686,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           if (typeof document !== 'undefined' && document.hidden) {
             showSystemNotification(senderName, {
               body: previewText,
-              tag: `chat-${msgChatId}-${decryptedMsg.id}`,
+              tag: `chat-${msgChatId}-${incomingMsg.id}`,
               renotify: true,
               chatId: msgChatId,
               tab: 'chats',
@@ -1854,16 +1819,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
               const incomingLastMsg = payload.lastMessage;
               let preservedLastMessage = incomingLastMsg || c.lastMessage;
-              if (
-                c.lastMessage?.text &&
-                !c.lastMessage.text.includes('End-to-end encrypted') &&
-                !c.lastMessage.text.includes('🔒') &&
-                incomingLastMsg?.text &&
-                (incomingLastMsg.text.includes('End-to-end encrypted') || incomingLastMsg.text.includes('🔒'))
-              ) {
+              if (isLegacyEncryptedMessageText(incomingLastMsg?.text)) {
                 preservedLastMessage = {
                   ...incomingLastMsg,
-                  text: c.lastMessage.text,
+                  text: 'Unavailable message',
                 };
               }
 
@@ -2104,7 +2063,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                       isDeleted: true,
                       deletedAt: deletedAt || new Date().toISOString(),
                       deletedBy: deletedBy ? String(deletedBy) : undefined,
-                      isEncrypted: false,
                     }
                   : m
               ),
@@ -2144,23 +2102,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
 
 
-  // Dynamic Auto-Decryption: Ensure active conversation messages are decrypted when switching chats or personas
-  useEffect(() => {
-    if (!activeChatId || messages.length === 0) return;
-    const undecryptedInActiveChat = messages.some(
-      (m) =>
-        m.chatId === activeChatId &&
-        ((m.text && m.text.startsWith('e2ee:v1:')) || (m.rawCiphertext && !m.isDecrypted))
-    );
-    if (undecryptedInActiveChat) {
-      e2eeCrypto.decryptMessages(messages).then((decrypted) => {
-        setMessages(decrypted);
-      }).catch((err) => {
-        console.warn('Auto-decryption notice:', err?.message);
-      });
-    }
-  }, [activeChatId, currentUserId, messages.length]);
-
   // Explicit Login action
   const login = useCallback(
     async (email: string, password?: string): Promise<boolean> => {
@@ -2176,14 +2117,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           localStorage.setItem('dmstask_is_authenticated', 'true');
           localStorage.setItem(LAST_ACTIVITY_KEY, Date.now().toString());
         }
-        e2eeCrypto.clearSession();
-        if (e2eeCrypto.isSupported()) {
-          try {
-            await e2eeCrypto.initUser(uid, email, password);
-          } catch (e2eErr) {
-            console.warn('E2EE init warning:', e2eErr);
-          }
-        }
         await refreshDmsData(uid);
         // Re-register push on login when the user has already granted browser permission.
         if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
@@ -2194,9 +2127,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         addToast(`Logged in, ${loggedUser.name || 'User'}!`, 'success');
         return true;
       } catch (err: any) {
-        if (!err?.message?.includes('crypto') && !err?.message?.includes('Cryptography')) {
-          addToast(err?.message || 'Login failed. Please check your credentials.', 'warning');
-        }
+        addToast(err?.message || 'Login failed. Please check your credentials.', 'warning');
         throw err;
       } finally {
         setIsLoadingDms(false);
@@ -2215,7 +2146,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           console.warn('[ChatTask] Could not unregister this device for push notifications:', error);
         }
       }
-      e2eeCrypto.clearSession();
       chatSocket.disconnect();
       await dmsApi.logout();
     } finally {
@@ -2239,7 +2169,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const handleInactivityTimeout = useCallback(async () => {
     try {
       chatSocket.disconnect();
-      e2eeCrypto.clearSession();
       await dmsApi.logout().catch(() => {});
     } finally {
       setIsAuthenticated(false);
@@ -2285,8 +2214,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         }
       }
 
-      // Reset previous in-memory session and initialize target persona's E2EE keys
-      e2eeCrypto.clearSession();
+      // Reset previous in-memory session before loading the selected persona.
       setChats([]);
       setMessages([]);
       if (typeof window !== 'undefined') {
@@ -2295,9 +2223,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         localStorage.removeItem('dmstask_persisted_active_chat_id');
       }
       setActiveChatIdState(null);
-      await e2eeCrypto.initUser(uid, targetUser?.email);
-
-      // Re-fetch all data and re-decrypt conversations and messages for this persona
+      // Re-fetch conversations and messages for this persona.
       await refreshDmsData(uid);
 
       const displayName = targetUser?.name || targetUser?.email?.split('@')[0] || `User #${uid}`;
@@ -2377,12 +2303,14 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         });
       }
 
-      // Find target chat participants for E2EE key distribution
       const targetChat = chats.find((c) => c.id === chatId);
       const derivedDmParticipants = chatId.startsWith('dm_')
         ? chatId.slice(3).split('_').filter(Boolean)
         : [];
-      const isDraftChat = Boolean(targetChat?.isDraft || (!targetChat?.lastMessage && targetChat?.type !== 'channel'));
+      const isDraftChat = Boolean(
+        targetChat?.isDraft ||
+          (!targetChat?.lastMessage && targetChat?.type !== 'channel' && !targetChat?.linkedTaskId)
+      );
       const participantIds = targetChat?.participantIds && targetChat.participantIds.length > 0
         ? targetChat.participantIds
         : derivedDmParticipants.length > 0
@@ -2396,15 +2324,13 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         text,
         type,
         timestamp: now,
-        status: 'sent',
+        status: 'sent' as const,
         replyTo: options?.replyTo,
         attachment: options?.attachment,
         voiceDuration: options?.voiceDuration,
         taskId: options?.taskId ? String(options.taskId) : undefined,
         forwardedFrom: options?.forwardedFrom,
         mentions: mentionedUserIds.length > 0 ? mentionedUserIds : undefined,
-        isEncrypted: true,
-        isDecrypted: true,
       };
 
       // Optimistic state update (Sender sees cleartext immediately with 1 grey tick)
@@ -2491,74 +2417,68 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setReplyMessage(null);
       setTaskQuoteForComposer(null);
 
-      // Client-Side End-to-End Encryption:
-      // Encrypts payload with AES-GCM 256 and wraps the symmetric key with authorized recipients' RSA keys.
-      // Database and server administrators only receive and store AES ciphertext (e2ee:v1:...).
-      e2eeCrypto
-        .encryptMessage(chatId, participantIds, {
-          text,
-          attachment: options?.attachment,
-          voiceDuration: options?.voiceDuration,
-          taskId: options?.taskId ? String(options.taskId) : undefined,
-          replyTo: options?.replyTo,
-          forwardedFrom: options?.forwardedFrom,
-        })
-        .then((encResult) => {
+      const wireMessage = {
+        id: newMsgId,
+        chatId,
+        senderId: currentUser.id,
+        text,
+        type,
+        timestamp: now,
+        status: 'sent' as const,
+        mentions: mentionedUserIds.length > 0 ? mentionedUserIds : undefined,
+        replyTo: options?.replyTo,
+        attachment: options?.attachment,
+        voiceDuration: options?.voiceDuration,
+        forwardedFrom: options?.forwardedFrom,
+        taskId: options?.taskId ? String(options.taskId) : undefined,
+        participantIds,
+        conversationName: targetChat?.name || 'Chat',
+        conversationType: targetChat?.type || 'direct',
+      };
+      dmsApi.sendChatMessage(wireMessage)
+        .then((savedMsg) => {
+          if (!savedMsg) return;
           setMessagesByChatId((prev) => ({
             ...prev,
             [chatId]: (prev[chatId] || []).map((m) =>
               m.id === newMsgId
-                ? { ...m, rawCiphertext: encResult.ciphertext, keyVersion: encResult.keyVersion }
+                ? {
+                    ...m,
+                    id: savedMsg.id || m.id,
+                    status: savedMsg.status || 'sent',
+                    readAt: savedMsg.readAt,
+                    readBy: savedMsg.readBy,
+                    deliveredTo: savedMsg.deliveredTo,
+                  }
                 : m
             ),
           }));
-          const wireMessage: any = {
-            id: newMsgId,
-            chatId,
-            senderId: currentUser.id,
-            text: encResult.ciphertext,
-            type,
-            timestamp: now,
-            status: 'sent',
-            isEncrypted: encResult.isEncrypted,
-            keyVersion: encResult.keyVersion,
-            mentions: mentionedUserIds.length > 0 ? mentionedUserIds : undefined,
-            taskId: options?.taskId ? String(options.taskId) : undefined,
-            participantIds,
-            conversationName: targetChat?.name || 'Chat',
-            conversationType: targetChat?.type || 'direct',
-          };
-          return dmsApi.sendChatMessage(wireMessage).then((savedMsg) => {
-            if (savedMsg) {
-              setMessagesByChatId((prev) => ({
-                ...prev,
-                [chatId]: (prev[chatId] || []).map((m) =>
-                  m.id === newMsgId
-                    ? {
-                        ...m,
-                        id: savedMsg.id || m.id,
-                        status: savedMsg.status || 'sent',
-                        readAt: savedMsg.readAt,
-                        readBy: savedMsg.readBy,
-                        deliveredTo: savedMsg.deliveredTo,
-                      }
-                    : m
-                ),
-              }));
-            }
-          });
         })
         .catch((err) => {
-          console.error('Failed to encrypt or persist message to ERP-Task database:', err?.message);
-          dmsApi.sendChatMessage(newMsg).catch(() => {
-            // If message sending fails, revert draft conversation status so it does not stay visible as an active chat
-            if (isDraftChat) {
-              setChats((prev) =>
-                prev.map((c) => (c.id === chatId ? { ...c, isDraft: true, lastMessage: undefined } : c))
-              );
-            }
-            addToast('Failed to send message. Please try again.', 'error');
-          });
+          console.error('Failed to persist message to ERP-Task database:', err?.message);
+          setMessagesByChatId((prev) => ({
+            ...prev,
+            [chatId]: (prev[chatId] || []).filter((m) => m.id !== newMsgId),
+          }));
+          if (isDraftChat) {
+            setChats((prev) =>
+              prev.map((c) =>
+                c.id === chatId ? { ...c, isDraft: true, lastMessage: undefined } : c
+              )
+            );
+          } else {
+            setChats((prev) =>
+              prev.map((c) =>
+                c.id === chatId && c.lastMessage?.timestamp === now
+                  ? { ...c, lastMessage: targetChat?.lastMessage }
+                  : c
+              )
+            );
+          }
+          addToast(
+            'Message could not be sent. Check your connection and try again.',
+            'error'
+          );
         });
 
       // If this conversation is associated with a specific DMS task, synchronize message as a task comment in DMS
@@ -3324,11 +3244,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setActiveMobileTab('chats');
       setIsNewChatModalOpen(false);
 
-      // Pre-negotiate and distribute conversation AES key bundle to all participants
-      e2eeCrypto.getOrCreateConversationKey(chatId, newChat.participantIds).catch((err) => {
-        console.warn('E2EE key generation notice for new chat:', err);
-      });
-
       // ONLY persist persistent channels immediately.
       // Direct and group chats must NOT be saved to backend or broadcast until the first message is sent!
       if (isChannel) {
@@ -3437,11 +3352,6 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setTaskQuoteForComposer(task);
       setActiveMobileTab('chats');
       closeTaskDrawer();
-
-      // Pre-negotiate and distribute conversation AES key bundle to task participants
-      e2eeCrypto.getOrCreateConversationKey(newChatId, participants).catch((err) => {
-        console.warn('E2EE key generation notice for task chat:', err);
-      });
 
       // Persist task discussion conversation to ERP-Task backend
       dmsApi.saveConversation(newTaskChat).catch((err) => {

@@ -3,7 +3,7 @@
  * Version: 1.3.1
  * 
  * SECURITY MANDATE:
- * - NEVER cache authenticated API responses, tokens, E2EE keys, or private payloads.
+ * - NEVER cache authenticated API responses, tokens, or private payloads.
  * - Cache ONLY static app shell assets (HTML, CSS, JS, Fonts, Icons) and offline fallback.
  */
 
@@ -94,7 +94,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Sensitive APIs, Authentication, Sockets, E2EE: STRICTLY Network Only
+  // 2. Sensitive APIs, Authentication, and Sockets: STRICTLY Network Only
   const isSensitive = SENSITIVE_URL_PATTERNS.some((pattern) => pattern.test(url.pathname));
   if (isSensitive) {
     return;

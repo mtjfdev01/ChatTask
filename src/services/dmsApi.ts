@@ -1818,19 +1818,10 @@ class DmsApiService {
         })
         .map((c: any): Chat => {
           let lastMsg = c.lastMessage || undefined;
-          if (lastMsg && lastMsg.text && /encrypted|e2ee:|🔒|🔐/i.test(lastMsg.text)) {
+          if (lastMsg && lastMsg.text && (lastMsg.text.startsWith('e2ee:v1:') || lastMsg.text.includes('🔒 [End-to-End Encrypted Message'))) {
             lastMsg = {
               ...lastMsg,
-              text:
-                lastMsg.type === 'voice'
-                  ? 'Voice message'
-                  : lastMsg.type === 'image'
-                  ? 'Photo'
-                  : lastMsg.type === 'document'
-                  ? 'Attachment'
-                  : lastMsg.type === 'task_card'
-                  ? 'Task'
-                  : '',
+              text: 'Unavailable message',
             };
           }
           return {
@@ -1910,7 +1901,6 @@ class DmsApiService {
         chatId: m.chatId,
         senderId: String(m.senderId),
         text: m.text || '',
-        rawCiphertext: (m.text && typeof m.text === 'string' && m.text.startsWith('e2ee:v1:')) ? m.text : undefined,
         type: m.type || 'text',
         timestamp: m.timestamp || new Date().toISOString(),
         status: m.status || 'sent',
@@ -1918,14 +1908,13 @@ class DmsApiService {
         readBy: m.readBy || undefined,
         deliveredTo: m.deliveredTo || undefined,
         replyTo: m.replyTo || undefined,
+        forwardedFrom: m.forwardedFrom || undefined,
         attachment: m.attachment || undefined,
         voiceDuration: m.voiceDuration ?? undefined,
         taskId: m.taskId ? String(m.taskId) : undefined,
         linkedTaskId: m.linkedTaskId ? String(m.linkedTaskId) : undefined,
         mentions: m.mentions || undefined,
         reactions: m.reactions || [],
-        isEncrypted: Boolean(m.isEncrypted || m.is_encrypted),
-        keyVersion: m.keyVersion || m.key_version || 1,
         deletedFor: Array.isArray(m.deletedFor) ? m.deletedFor.map(String) : [],
         deletedForEveryone: Boolean(m.deletedForEveryone || m.isDeleted),
         isDeleted: Boolean(m.isDeleted || m.deletedForEveryone),
@@ -1968,8 +1957,6 @@ class DmsApiService {
       body: JSON.stringify({
         ...msg,
         status: msg.status || 'sent',
-        isEncrypted: msg.isEncrypted ?? false,
-        keyVersion: msg.keyVersion ?? 1,
       }),
     });
     const m = res.data;
@@ -1985,14 +1972,13 @@ class DmsApiService {
       readBy: m.readBy || undefined,
       deliveredTo: m.deliveredTo || undefined,
       replyTo: m.replyTo,
+      forwardedFrom: m.forwardedFrom || undefined,
       attachment: m.attachment,
       voiceDuration: m.voiceDuration,
       taskId: m.taskId,
       linkedTaskId: m.linkedTaskId,
       mentions: m.mentions,
       reactions: m.reactions || [],
-      isEncrypted: Boolean(m.isEncrypted || m.is_encrypted),
-      keyVersion: m.keyVersion || m.key_version || 1,
     };
   }
 
@@ -2001,111 +1987,6 @@ class DmsApiService {
       method: 'PATCH',
       body: JSON.stringify({ taskId }),
     });
-  }
-
-  // ==========================================
-  // END-TO-END ENCRYPTION (E2EE) API
-  // ==========================================
-
-  /**
-   * Publish user's public identity key to backend
-   */
-  async publishIdentityKey(
-    userId: string,
-    publicKey: string,
-    keyType: string = 'RSA-OAEP',
-    encryptedPrivateKey?: string,
-    salt?: string
-  ): Promise<void> {
-    await this.request('/chat/keys/identity', {
-      method: 'POST',
-      body: JSON.stringify({ userId, publicKey, keyType, encryptedPrivateKey, salt }),
-    });
-  }
-
-  /**
-   * Fetch complete identity record for a user (including client-encrypted private key)
-   */
-  async fetchUserIdentityRecord(userId: string): Promise<any | null> {
-    try {
-      const res = await this.request<{ success: boolean; data: any }>(`/chat/keys/identity/${userId}`);
-      return res?.data || null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Fetch public identity key for a user
-   */
-  async fetchUserPublicKey(userId: string): Promise<string | null> {
-    try {
-      const res = await this.request<{ success: boolean; data: any }>(`/chat/keys/identity/${userId}`);
-      return res?.data?.public_key || null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Batch fetch public keys for multiple users
-   */
-  async fetchUsersPublicKeys(userIds: string[]): Promise<Record<string, string>> {
-    try {
-      const res = await this.request<{ success: boolean; data: Record<string, string> }>('/chat/keys/identities', {
-        method: 'POST',
-        body: JSON.stringify({ userIds }),
-      });
-      return res?.data || {};
-    } catch {
-      return {};
-    }
-  }
-
-  /**
-   * Distribute conversation key bundles to authorized participants
-   */
-  async publishKeyBundle(
-    conversationId: string,
-    keyVersion: number,
-    bundles: Array<{ userId: string; encryptedKey: string }>
-  ): Promise<void> {
-    await this.request('/chat/keys/bundle', {
-      method: 'POST',
-      body: JSON.stringify({
-        conversationId,
-        keyVersion,
-        bundles,
-      }),
-    });
-  }
-
-  /**
-   * Fetch conversation key bundle for user
-   */
-  async fetchConversationKeyBundle(conversationId: string, version?: number, userId?: string): Promise<any | null> {
-    try {
-      const queryParams = new URLSearchParams();
-      if (version) queryParams.set('version', String(version));
-      if (userId) queryParams.set('userId', String(userId));
-      const qs = queryParams.toString() ? `?${queryParams.toString()}` : '';
-      const res = await this.request<{ success: boolean; data: any }>(`/chat/keys/bundle/${conversationId}${qs}`);
-      return res?.data || null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Fetch all conversation key bundles for current user
-   */
-  async fetchAllKeyBundles(): Promise<any[]> {
-    try {
-      const res = await this.request<{ success: boolean; data: any[] }>('/chat/keys/bundles');
-      return res?.data || [];
-    } catch {
-      return [];
-    }
   }
 
   /**

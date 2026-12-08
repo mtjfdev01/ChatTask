@@ -434,16 +434,16 @@ export const ChatList: React.FC = () => {
                             })()}
                             <span className="truncate">
                               {(() => {
-                                const isEncryptedNotice = (str: string) => !str || /encrypted|e2ee:|🔒|🔐/i.test(str);
+                                const isLegacyCiphertext = (str: string) =>
+                                  !str || str.startsWith('e2ee:v1:') || str.includes('🔒 [End-to-End Encrypted Message');
                                 const chatMsgs = messagesByChatId[chat.id];
                                 const latestMsg = chatMsgs && chatMsgs.length > 0 ? chatMsgs[chatMsgs.length - 1] : null;
 
-                                // 1. Use clean decrypted local message if available
+                                // 1. Use the latest local message when it is readable.
                                 if (
                                   latestMsg &&
-                                  latestMsg.isDecrypted &&
                                   latestMsg.text &&
-                                  !isEncryptedNotice(latestMsg.text)
+                                  !isLegacyCiphertext(latestMsg.text)
                                 ) {
                                   if (latestMsg.voiceDuration) return 'Voice message';
                                   if (latestMsg.attachment) {
@@ -455,13 +455,9 @@ export const ChatList: React.FC = () => {
                                 // 2. Fall back to conversation's lastMessage
                                 const rawText = chat.lastMessage?.text || '';
 
-                                // 3. Filter out any encryption label or lock from chat list previews only
-                                if (isEncryptedNotice(rawText)) {
-                                  if (chat.lastMessage?.type === 'voice') return 'Voice message';
-                                  if (chat.lastMessage?.type === 'image') return 'Photo';
-                                  if (chat.lastMessage?.type === 'document') return 'Attachment';
-                                  if (chat.lastMessage?.type === 'task_card') return 'Task';
-                                  return '';
+                                // Do not expose legacy ciphertext in the chat list.
+                                if (isLegacyCiphertext(rawText)) {
+                                  return 'Unavailable message';
                                 }
 
                                 return rawText || 'No messages yet';

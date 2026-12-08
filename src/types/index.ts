@@ -173,10 +173,6 @@ export interface ChatMessage {
   voiceDuration?: number; // In seconds
   forwardedFrom?: string;
   mentions?: string[]; // user IDs
-  isEncrypted?: boolean;
-  keyVersion?: number;
-  isDecrypted?: boolean;
-  rawCiphertext?: string;
   readAt?: string;
   readBy?: Record<string, string>;
   deliveredTo?: Record<string, string>;
