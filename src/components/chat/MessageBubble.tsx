@@ -56,6 +56,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     top?: number;
     bottom?: number;
     left: number;
+    width: number;
+    maxHeight: number;
     openUp: boolean;
   } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -68,22 +70,30 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
     const rect = btn.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < MESSAGE_MENU_EST_HEIGHT + 12;
+    const spaceAbove = rect.top;
+    const sideMargin = 8;
+    const width = Math.min(MESSAGE_MENU_WIDTH, Math.max(0, window.innerWidth - sideMargin * 2));
+    const openUp = spaceBelow < MESSAGE_MENU_EST_HEIGHT + 12 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(0, (openUp ? spaceAbove : spaceBelow) - 14);
 
     // Keep menu right-aligned to the three-dots control
-    let left = rect.right - MESSAGE_MENU_WIDTH;
-    left = Math.max(8, Math.min(left, window.innerWidth - MESSAGE_MENU_WIDTH - 8));
+    const maxLeft = Math.max(sideMargin, window.innerWidth - width - sideMargin);
+    const left = Math.max(sideMargin, Math.min(rect.right - width, maxLeft));
 
     if (openUp) {
       setMenuPlacement({
         openUp: true,
         left,
+        width,
+        maxHeight,
         bottom: window.innerHeight - rect.top + 6,
       });
     } else {
       setMenuPlacement({
         openUp: false,
         left,
+        width,
+        maxHeight,
         top: rect.bottom + 6,
       });
     }
@@ -554,13 +564,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       e.stopPropagation();
                       reactToMessage(message.id, reaction.emoji);
                     }}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-xs border transition-all ${
+                    className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full text-xs border transition-all ${
                       hasReacted
                         ? 'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950 dark:border-emerald-700 dark:text-emerald-300'
                         : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
                     }`}
                   >
-                    <span className="emoji-glyph text-sm">{reaction.emoji}</span>
+                    <span className="emoji-glyph text-[10px]">{reaction.emoji}</span>
                     <span className="text-[10px] font-semibold tabular-nums">
                       {reaction.userIds.length}
                     </span>
@@ -584,7 +594,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             style={{
               position: 'fixed',
               left: menuPlacement.left,
-              width: MESSAGE_MENU_WIDTH,
+              width: menuPlacement.width,
+              maxHeight: menuPlacement.maxHeight,
+              overflowX: 'hidden',
+              overflowY: 'auto',
               top: menuPlacement.openUp ? undefined : menuPlacement.top,
               bottom: menuPlacement.openUp ? menuPlacement.bottom : undefined,
               zIndex: 9999,
@@ -605,7 +618,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               </button>
             ) : (
               <>
-                <div className="relative flex items-center justify-between px-2 py-1.5 border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/40 rounded-t-xl">
+                <div className="grid grid-cols-7 place-items-center gap-0.5 px-2 py-1.5 border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-800/40 rounded-t-xl">
                   {quickEmojis.map((emoji) => (
                     <button
                       key={emoji}
@@ -616,7 +629,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         setShowMenu(false);
                         setShowFullEmojiPicker(false);
                       }}
-                      className="emoji-glyph hover:scale-125 transition-transform text-lg p-1 rounded-full hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
+                      className="emoji-glyph flex h-7 w-7 shrink-0 items-center justify-center hover:scale-110 transition-transform text-base rounded-full hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
                     >
                       {emoji}
                     </button>
@@ -627,29 +640,31 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       e.stopPropagation();
                       setShowFullEmojiPicker((prev) => !prev);
                     }}
-                    className="w-7 h-7 flex items-center justify-center rounded-full bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors"
+                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none ${
+                      showFullEmojiPicker
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                        : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
+                    }`}
                     title="More emojis"
                     aria-label="More emojis"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className={`w-3.5 h-3.5 transition-transform ${showFullEmojiPicker ? 'rotate-45' : ''}`} />
                   </button>
-
-                  {showFullEmojiPicker && (
-                    <div
-                      className={`absolute z-[10000] right-0 ${
-                        menuPlacement.openUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-                      }`}
-                    >
-                      <EmojiPicker
-                        onSelect={(emoji) => {
-                          reactToMessage(message.id, emoji);
-                          setShowFullEmojiPicker(false);
-                          setShowMenu(false);
-                        }}
-                      />
-                    </div>
-                  )}
                 </div>
+
+                {showFullEmojiPicker ? (
+                  <div className="w-full">
+                    <EmojiPicker
+                      className="w-full border-0 shadow-none rounded-t-none"
+                      onSelect={(emoji) => {
+                        reactToMessage(message.id, emoji);
+                        setShowFullEmojiPicker(false);
+                        setShowMenu(false);
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <>
 
                 {!isUnavailableLegacyMessage && (
                   <>
@@ -722,6 +737,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <ExternalLink className="w-4 h-4 text-emerald-600" />
                     <span className="truncate">View Task {linkedTask.code}</span>
                   </button>
+                )}
+                  </>
                 )}
               </>
             )}

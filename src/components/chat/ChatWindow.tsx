@@ -1156,6 +1156,7 @@ export const ChatWindow: React.FC = () => {
               {showEmojiPicker && (
                 <div className="absolute bottom-full left-0 mb-2 z-50 animate-in fade-in zoom-in-95 duration-100">
                   <EmojiPicker
+                    className="w-72"
                     onSelect={(emoji) => {
                       const el = inputRef.current;
                       if (el && typeof el.selectionStart === 'number') {

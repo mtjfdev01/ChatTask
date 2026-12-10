@@ -110,8 +110,11 @@ export const TopBar: React.FC = () => {
             <Bell className="w-3.5 h-3.5" />
             <span>Notifications</span>
             {unreadNotificationCount > 0 && (
-              <span className="w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                {unreadNotificationCount}
+              <span
+                title={`${unreadNotificationCount} unread notifications`}
+                className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums leading-none"
+              >
+                {unreadNotificationCount > 99 ? '99+' : unreadNotificationCount}
               </span>
             )}
           </button>

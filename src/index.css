@@ -23,6 +23,12 @@ button {
   min-width: 44px;
 }
 
+.chat-filter-chip {
+  min-height: 0;
+  height: 30px;
+  padding-block: 4px;
+}
+
 select[class],
 input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
 textarea {
@@ -57,4 +63,12 @@ textarea {
   font-weight: 400;
   line-height: 1;
   font-variant-emoji: emoji;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

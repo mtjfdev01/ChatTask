@@ -203,21 +203,21 @@ export const ChatList: React.FC = () => {
 
   return (
     <aside className="relative w-full md:w-80 lg:w-96 h-full flex flex-col border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 select-none">
-      {/* Search Bar & Department Quick Toggle */}
-      <div className="p-3 pb-2 space-y-2 shrink-0">
+      {/* Search Bar & WhatsApp-style Filter Chips */}
+      <div className="px-3 pt-2.5 pb-1.5 space-y-2 shrink-0">
         <div className="relative">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#54656f] dark:text-slate-400" />
           <input
             type="text"
-            placeholder="Search conversations, colleagues..."
+            placeholder="Search or start a new chat"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-emerald-500 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none"
+            className="w-full h-[34px] pl-9 pr-4 text-[12.5px] font-normal rounded-full bg-[#f0f2f5] dark:bg-slate-800 border border-transparent focus:border-[#d1d7db] dark:focus:border-slate-700 text-[#111b21] dark:text-slate-100 placeholder:text-[#54656f] dark:placeholder:text-slate-400 focus:outline-none transition-colors"
           />
         </div>
 
-        {/* Quick Filters */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5">
+        {/* Quick Filters (WhatsApp-style single-row pill chips) */}
+        <div className="flex items-center flex-nowrap gap-1 overflow-x-auto no-scrollbar py-0.5">
           {(
             [
               { id: 'all', label: 'All' },
@@ -226,31 +226,34 @@ export const ChatList: React.FC = () => {
               { id: 'direct', label: 'Direct' },
               { id: 'departments', label: 'Departments' },
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => {
-                setFilterType(tab.id);
-                if (tab.id === 'departments') {
-                  setShowQuickDepts(true);
-                } else {
-                  setShowQuickDepts(false);
-                }
-              }}
-              className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
-                filterType === tab.id
-                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-2xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ).map((tab) => {
+            const isSelected = filterType === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => {
+                  setFilterType(tab.id);
+                  if (tab.id === 'departments') {
+                    setShowQuickDepts(true);
+                  } else {
+                    setShowQuickDepts(false);
+                  }
+                }}
+                className={`chat-filter-chip inline-flex items-center justify-center h-[24px] min-h-0 px-2 text-[11px] leading-none rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                  isSelected
+                    ? 'bg-[#e7f8ee] border-[#b9e6cc] text-[#008069] font-semibold dark:bg-emerald-950/60 dark:border-emerald-800 dark:text-emerald-300'
+                    : 'bg-white border-[#d1d7db] text-[#54656f] font-medium hover:bg-[#f5f6f6] dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Main Conversation List or Department Directory */}
-      <div className="flex-1 overflow-y-auto divide-y divide-slate-100/60 dark:divide-slate-800/60 p-2">
+      <div className="flex-1 overflow-y-auto divide-y divide-slate-100/70 dark:divide-slate-800/60 px-2 py-1">
         {!isInitialSyncDone && isLoadingDms && chats.length === 0 ? (
           <div className="p-3 space-y-3">
             {[1, 2, 3, 4].map((i) => (

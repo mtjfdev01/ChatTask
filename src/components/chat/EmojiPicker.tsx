@@ -195,14 +195,20 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, className = 
   }, [search]);
 
   const activeCategory = EMOJI_CATEGORIES.find((c) => c.id === activeTab);
+  const categoryButtonClass = (isActive: boolean) =>
+    `flex h-9 w-full items-center justify-center border-t-2 transition-colors ${
+      isActive
+        ? 'border-emerald-500 text-emerald-700 dark:text-emerald-400'
+        : 'border-transparent text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+    }`;
 
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`w-72 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden select-none ${className}`}
+      className={`max-w-[calc(100vw-1rem)] bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden select-none ${className}`}
     >
       {/* Search bar */}
-      <div className="p-2 border-b border-slate-100 dark:border-slate-800">
+      <div className="px-2.5 py-2 border-b border-slate-100 dark:border-slate-800">
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
@@ -210,46 +216,13 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, className = 
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search emoji..."
-            className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            className="w-full h-8 pl-8 pr-3 text-xs rounded-full bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-emerald-500"
           />
         </div>
       </div>
 
-      {/* Category tabs */}
-      {!searchResults && (
-        <div className="flex items-center justify-around px-1.5 py-1 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40">
-          <button
-            type="button"
-            onClick={() => setActiveTab('recent')}
-            className={`p-1.5 rounded-lg transition-colors ${
-              activeTab === 'recent'
-                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
-                : 'text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-700/60'
-            }`}
-            title="Recent"
-          >
-            <Clock className="w-3.5 h-3.5" />
-          </button>
-          {EMOJI_CATEGORIES.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setActiveTab(cat.id)}
-              className={`p-1.5 rounded-lg transition-colors ${
-                activeTab === cat.id
-                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400'
-                  : 'text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-700/60'
-              }`}
-              title={cat.label}
-            >
-              {cat.icon}
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* Emoji grid */}
-      <div className="p-2 h-48 overflow-y-auto">
+      <div className="p-2 max-h-48 overflow-x-hidden overflow-y-auto">
         {searchResults ? (
           searchResults.length > 0 ? (
             <div className="grid grid-cols-7 gap-1">
@@ -258,14 +231,14 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, className = 
                   key={emoji}
                   type="button"
                   onClick={(e) => handlePick(emoji, e)}
-                  className="emoji-glyph w-8 h-8 flex items-center justify-center text-xl rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-transform hover:scale-110"
+                  className="emoji-glyph aspect-square w-full min-w-0 flex items-center justify-center text-[17px] rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   {emoji}
                 </button>
               ))}
             </div>
           ) : (
-            <div className="h-full flex items-center justify-center text-xs text-slate-400">
+            <div className="min-h-24 flex items-center justify-center text-xs text-slate-400">
               No emojis found
             </div>
           )
@@ -280,7 +253,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, className = 
                   key={emoji}
                   type="button"
                   onClick={(e) => handlePick(emoji, e)}
-                  className="emoji-glyph w-8 h-8 flex items-center justify-center text-xl rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-transform hover:scale-110"
+                  className="emoji-glyph aspect-square w-full min-w-0 flex items-center justify-center text-[17px] rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   {emoji}
                 </button>
@@ -298,7 +271,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, className = 
                   key={item.emoji}
                   type="button"
                   onClick={(e) => handlePick(item.emoji, e)}
-                  className="emoji-glyph w-8 h-8 flex items-center justify-center text-xl rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-transform hover:scale-110"
+                  className="emoji-glyph aspect-square w-full min-w-0 flex items-center justify-center text-[17px] rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   {item.emoji}
                 </button>
@@ -307,6 +280,31 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, className = 
           </div>
         )}
       </div>
+
+      {/* Category tabs */}
+      {!searchResults && (
+        <div className="grid grid-cols-6 items-center gap-1 px-2 border-t border-slate-100 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-800/40">
+          <button
+            type="button"
+            onClick={() => setActiveTab('recent')}
+            className={categoryButtonClass(activeTab === 'recent')}
+            title="Recent"
+          >
+            <Clock className="w-3.5 h-3.5" />
+          </button>
+          {EMOJI_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setActiveTab(cat.id)}
+              className={categoryButtonClass(activeTab === cat.id)}
+              title={cat.label}
+            >
+              {cat.icon}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
