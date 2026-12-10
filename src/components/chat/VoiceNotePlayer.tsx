@@ -164,7 +164,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     totalDuration > 0 ? Math.min(1, Math.max(0, progress / totalDuration)) : 0;
 
   return (
-    <div className="flex items-center gap-2.5 py-1 min-w-[215px] max-w-[280px]">
+    <div className="flex items-center gap-2.5 min-w-[215px] max-w-[280px]">
       {resolvedSrc && (
         <audio
           ref={audioRef}
@@ -212,7 +212,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
         type="button"
         onClick={togglePlay}
         disabled={!resolvedSrc}
-        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+        className={`voice-note-play-control w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
           isOwn
             ? 'bg-indigo-700 text-white hover:bg-indigo-800'
             : 'bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-500'
@@ -247,7 +247,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
               setProgress(next);
             }
           }}
-          className="flex items-center gap-[2px] h-6 cursor-pointer select-none"
+          className="flex items-center gap-[2px] h-5 cursor-pointer select-none"
         >
           {WAVEFORM_BARS.map((height, i) => {
             const barRatio = (i + 0.5) / WAVEFORM_BARS.length;
@@ -279,7 +279,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
             <button
               type="button"
               onClick={handleCycleSpeed}
-              className={`px-1.5 py-0.2 rounded-full text-[9px] font-semibold transition-colors ${
+              className={`voice-note-speed-control px-1.5 rounded-full text-[9px] font-semibold transition-colors ${
                 isOwn
                   ? 'bg-indigo-200/70 text-indigo-900 hover:bg-indigo-300/80 dark:bg-indigo-800 dark:text-indigo-100'
                   : 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-200'

@@ -29,6 +29,18 @@ button {
   padding-block: 4px;
 }
 
+.voice-note-play-control {
+  min-width: 0;
+  min-height: 36px;
+}
+
+.voice-note-speed-control {
+  min-width: 0;
+  min-height: 0;
+  height: 22px;
+  padding-block: 0;
+}
+
 select[class],
 input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
 textarea {

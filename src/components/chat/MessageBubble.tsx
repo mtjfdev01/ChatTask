@@ -401,7 +401,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             role="button"
             tabIndex={0}
             aria-label="Chat message options"
-            className={`relative rounded-2xl pl-3.5 pr-8 pt-2 pb-2 shadow-xs transition-all cursor-pointer select-none active:scale-[0.99] ${
+            className={`relative rounded-2xl pl-3.5 pr-8 ${
+              message.type === 'voice' ? 'py-1' : 'pt-2 pb-2'
+            } shadow-xs transition-all cursor-pointer select-none active:scale-[0.99] ${
               isOwn
                 ? 'bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-slate-100 rounded-br-xs border border-emerald-300/50 dark:border-emerald-700/40 hover:shadow-sm'
                 : 'bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 rounded-bl-xs border border-slate-200/80 dark:border-slate-700/60 hover:shadow-sm'
