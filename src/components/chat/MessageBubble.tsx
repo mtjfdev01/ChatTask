@@ -15,6 +15,7 @@ import {
   Trash2,
   Ban,
   Plus,
+  Pencil,
   MoreVertical,
   Calendar,
   Sparkles,
@@ -38,6 +39,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     currentUser,
     getUserById,
     reactToMessage,
+    editMessage,
     deleteMessage,
     openCreateTaskModal,
     openTaskDrawer,
@@ -52,6 +54,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [showForwardModal, setShowForwardModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState(false);
+  // ADDED: Inline message edit state
+  const [isEditingMessage, setIsEditingMessage] = useState(false);
+  const [editDraftText, setEditDraftText] = useState(message.text || '');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
   const [menuPlacement, setMenuPlacement] = useState<{
     top?: number;
     bottom?: number;
@@ -472,16 +478,69 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   </div>
                 )}
 
-                {/* Text content (with right padding so it doesn't overlap the 3-dots button) */}
-                {message.text && (
-                  isUnavailableLegacyMessage ? (
-                    <div className="p-2.5 my-1 rounded-lg bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
-                      This message was encrypted before encryption was disabled and cannot be displayed.
+                {/* Text content (with inline edit mode or normal view) */}
+                {isEditingMessage ? (
+                  <div className="space-y-1.5 my-1 pr-2" onClick={(e) => e.stopPropagation()}>
+                    <textarea
+                      value={editDraftText}
+                      onChange={(e) => setEditDraftText(e.target.value)}
+                      onKeyDown={async (e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          const trimmed = editDraftText.trim();
+                          if (!trimmed || isSavingEdit) return;
+                          setIsSavingEdit(true);
+                          const ok = await editMessage(message.chatId, message.id, trimmed);
+                          setIsSavingEdit(false);
+                          if (ok) setIsEditingMessage(false);
+                        } else if (e.key === 'Escape') {
+                          setIsEditingMessage(false);
+                          setEditDraftText(message.text || '');
+                        }
+                      }}
+                      rows={2}
+                      autoFocus
+                      className="w-full min-w-[180px] rounded-lg border border-emerald-400 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsEditingMessage(false);
+                          setEditDraftText(message.text || '');
+                        }}
+                        className="px-2 py-0.5 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!editDraftText.trim() || isSavingEdit}
+                        onClick={async () => {
+                          const trimmed = editDraftText.trim();
+                          if (!trimmed || isSavingEdit) return;
+                          setIsSavingEdit(true);
+                          const ok = await editMessage(message.chatId, message.id, trimmed);
+                          setIsSavingEdit(false);
+                          if (ok) setIsEditingMessage(false);
+                        }}
+                        className="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold disabled:opacity-50"
+                      >
+                        {isSavingEdit ? 'Saving...' : 'Save'}
+                      </button>
                     </div>
-                  ) : (
-                    <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words pr-4">
-                      {renderMessageText(message.text)}
-                    </p>
+                  </div>
+                ) : (
+                  message.text && (
+                    isUnavailableLegacyMessage ? (
+                      <div className="p-2.5 my-1 rounded-lg bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
+                        This message was encrypted before encryption was disabled and cannot be displayed.
+                      </div>
+                    ) : (
+                      <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words pr-4">
+                        {renderMessageText(message.text)}
+                      </p>
+                    )
                   )
                 )}
 
@@ -514,32 +573,54 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 isOwn ? 'text-emerald-800/80 dark:text-emerald-200/80' : 'text-slate-400 dark:text-slate-500'
               }`}
             >
+              {message.isEdited && !isDeletedForEveryone && (
+                <span className="italic opacity-75 mr-0.5">Edited</span>
+              )}
               <span>{formatTime(message.timestamp)}</span>
               {isOwn && (() => {
-                const isRead =
-                  message.status === 'read' ||
-                  Boolean(
-                    message.readBy &&
-                    Object.keys(message.readBy).some((uid) => String(uid) !== String(message.senderId))
-                  );
-                const isDelivered =
-                  isRead ||
-                  message.status === 'delivered' ||
-                  Boolean(
-                    message.deliveredTo &&
-                    Object.keys(message.deliveredTo).some((uid) => String(uid) !== String(message.senderId))
-                  );
+                // UPDATED: Group chats require ALL other participants to receive/read for double/blue ticks; direct chat preserved
+                const isGroupChat = activeChat?.type === 'group';
+                const otherParticipants = (activeChat?.participantIds || [])
+                  .map(String)
+                  .filter((uid) => uid !== String(message.senderId));
+
+                let isRead: boolean;
+                let isDelivered: boolean;
+                let tickTitle: string;
+
+                if (isGroupChat && otherParticipants.length > 0) {
+                  const readCount = otherParticipants.filter((uid) => Boolean(message.readBy?.[uid])).length;
+                  const deliveredCount = otherParticipants.filter(
+                    (uid) => Boolean(message.deliveredTo?.[uid]) || Boolean(message.readBy?.[uid])
+                  ).length;
+                  isRead = message.status === 'read' || readCount === otherParticipants.length;
+                  isDelivered = isRead || message.status === 'delivered' || deliveredCount === otherParticipants.length;
+                  tickTitle = isRead
+                    ? `Read by all (${readCount}/${otherParticipants.length})`
+                    : isDelivered
+                    ? `Delivered to all (${readCount}/${otherParticipants.length} read)`
+                    : `Sent (${deliveredCount}/${otherParticipants.length} delivered)`;
+                } else {
+                  isRead =
+                    message.status === 'read' ||
+                    Boolean(
+                      message.readBy &&
+                      Object.keys(message.readBy).some((uid) => String(uid) !== String(message.senderId))
+                    );
+                  isDelivered =
+                    isRead ||
+                    message.status === 'delivered' ||
+                    Boolean(
+                      message.deliveredTo &&
+                      Object.keys(message.deliveredTo).some((uid) => String(uid) !== String(message.senderId))
+                    );
+                  tickTitle = isRead ? 'Read' : isDelivered ? 'Delivered' : 'Sent';
+                }
 
                 return (
                   <span
                     className="inline-flex"
-                    title={
-                      isRead
-                        ? 'Read'
-                        : isDelivered
-                        ? 'Delivered'
-                        : 'Sent'
-                    }
+                    title={tickTitle}
                   >
                     {isRead ? (
                       <CheckCheck className="w-3.5 h-3.5 text-[#53bdeb]" />
@@ -705,6 +786,23 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       <Forward className="w-4 h-4 text-slate-400" />
                       <span>Forward</span>
                     </button>
+
+                    {/* ADDED: Edit option for sender's own text messages */}
+                    {isOwn && message.type === 'text' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowMenu(false);
+                          setEditDraftText(message.text || '');
+                          setIsEditingMessage(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                      >
+                        <Pencil className="w-4 h-4 text-slate-400" />
+                        <span>Edit</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

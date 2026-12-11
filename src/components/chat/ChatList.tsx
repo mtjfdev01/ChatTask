@@ -326,9 +326,17 @@ export const ChatList: React.FC = () => {
                   {/* Avatar with unread / channel badge */}
                   <div className="relative shrink-0">
                     <div
-                      className={`w-11 h-11 rounded-full flex items-center justify-center font-bold text-white text-xs ${chatAvatarBg}`}
+                      className={`w-11 h-11 rounded-full overflow-hidden flex items-center justify-center font-bold text-white text-xs ${chatAvatarBg}`}
                     >
-                      {chatAvatar}
+                      {chat.type === 'direct' && otherUser?.avatarUrl ? (
+                        <img
+                          src={otherUser.avatarUrl}
+                          alt={otherUser.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        chatAvatar
+                      )}
                     </div>
                     {chat.type === 'channel' && (
                       <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center text-[10px] font-bold">
@@ -397,26 +405,51 @@ export const ChatList: React.FC = () => {
 
                               // Blue ticks only from real read receipts — never infer from unreadCounts
                               // (recipient unread can be 0 while they are only on the chat list).
-                              const isRead =
-                                chat.lastMessage?.status === 'read' ||
-                                (latestMsg && latestMsg.status === 'read') ||
-                                Boolean(
-                                  (chat.lastMessage?.readBy &&
-                                    Object.keys(chat.lastMessage.readBy).some((uid) => String(uid) !== String(currentUser.id))) ||
-                                  (latestMsg?.readBy &&
-                                    Object.keys(latestMsg.readBy).some((uid) => String(uid) !== String(currentUser.id)))
-                                );
+                              // UPDATED: Group chats require ALL other participants to read/receive for blue/double ticks
+                              let isRead: boolean;
+                              let isDelivered: boolean;
+                              if (chat.type === 'group' && otherParticipants.length > 0) {
+                                const mergedReadBy = {
+                                  ...(chat.lastMessage?.readBy || {}),
+                                  ...(latestMsg?.readBy || {}),
+                                };
+                                const mergedDeliveredTo = {
+                                  ...(chat.lastMessage?.deliveredTo || {}),
+                                  ...(latestMsg?.deliveredTo || {}),
+                                };
+                                isRead =
+                                  chat.lastMessage?.status === 'read' ||
+                                  (latestMsg && latestMsg.status === 'read') ||
+                                  otherParticipants.every((pid) => Boolean(mergedReadBy[pid]));
+                                isDelivered =
+                                  isRead ||
+                                  chat.lastMessage?.status === 'delivered' ||
+                                  (latestMsg && latestMsg.status === 'delivered') ||
+                                  otherParticipants.every(
+                                    (pid) => Boolean(mergedDeliveredTo[pid]) || Boolean(mergedReadBy[pid])
+                                  );
+                              } else {
+                                isRead =
+                                  chat.lastMessage?.status === 'read' ||
+                                  (latestMsg && latestMsg.status === 'read') ||
+                                  Boolean(
+                                    (chat.lastMessage?.readBy &&
+                                      Object.keys(chat.lastMessage.readBy).some((uid) => String(uid) !== String(currentUser.id))) ||
+                                    (latestMsg?.readBy &&
+                                      Object.keys(latestMsg.readBy).some((uid) => String(uid) !== String(currentUser.id)))
+                                  );
 
-                              const isDelivered =
-                                isRead ||
-                                chat.lastMessage?.status === 'delivered' ||
-                                (latestMsg && latestMsg.status === 'delivered') ||
-                                Boolean(
-                                  (chat.lastMessage?.deliveredTo &&
-                                    Object.keys(chat.lastMessage.deliveredTo).some((uid) => String(uid) !== String(currentUser.id))) ||
-                                  (latestMsg?.deliveredTo &&
-                                    Object.keys(latestMsg.deliveredTo).some((uid) => String(uid) !== String(currentUser.id)))
-                                );
+                                isDelivered =
+                                  isRead ||
+                                  chat.lastMessage?.status === 'delivered' ||
+                                  (latestMsg && latestMsg.status === 'delivered') ||
+                                  Boolean(
+                                    (chat.lastMessage?.deliveredTo &&
+                                      Object.keys(chat.lastMessage.deliveredTo).some((uid) => String(uid) !== String(currentUser.id))) ||
+                                    (latestMsg?.deliveredTo &&
+                                      Object.keys(latestMsg.deliveredTo).some((uid) => String(uid) !== String(currentUser.id)))
+                                  );
+                              }
 
                               return (
                                 <span

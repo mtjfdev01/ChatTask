@@ -1119,6 +1119,7 @@ class DmsApiService {
         designation: formatUserDesignation(u.role, dept),
         department: dept,
         avatar: getInitials(fullName),
+        avatarUrl: u.avatar_url || u.avatarUrl || undefined, // ADDED: Map profile picture
         avatarBg: getAvatarBg(u.id),
         status: 'offline',
         email: u.email || '',
@@ -1161,6 +1162,7 @@ class DmsApiService {
         designation: formatUserDesignation(u.role, dept),
         department: dept,
         avatar: getInitials(fullName),
+        avatarUrl: u.avatar_url || u.avatarUrl || undefined, // ADDED: Map profile picture
         avatarBg: getAvatarBg(u.id),
         status: 'offline',
         email: u.email || '',
@@ -1930,6 +1932,8 @@ class DmsApiService {
         isDeleted: Boolean(m.isDeleted || m.deletedForEveryone),
         deletedAt: m.deletedAt || undefined,
         deletedBy: m.deletedBy ? String(m.deletedBy) : undefined,
+        isEdited: Boolean(m.isEdited || m.is_edited),
+        editedAt: m.editedAt || undefined,
       }));
     } catch (err: any) {
       console.warn('Failed to fetch messages from DMS:', err?.message);
@@ -1967,6 +1971,40 @@ class DmsApiService {
       }
     );
     return res.data || { success: true, mode };
+  }
+
+  // ADDED: Edit message via Socket.IO with REST fallback
+  async editChatMessage(messageId: string, text: string, userId?: string): Promise<ChatMessage> {
+    const uid = userId || this.currentUserId;
+    if (chatSocket.isConnected()) {
+      try {
+        return await chatSocket.editMessage(messageId, text, uid);
+      } catch (err: any) {
+        if (!String(err?.message || '').includes('Socket')) {
+          throw err;
+        }
+      }
+    }
+    const res = await this.request<{ success?: boolean; data: any }>(
+      `/chat/messages/${encodeURIComponent(messageId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ text, userId: uid }),
+      }
+    );
+    return res.data;
+  }
+
+  // ADDED: Update user profile picture
+  async updateProfileAvatar(avatarUrl: string | null, userId?: string): Promise<{ userId: string; avatarUrl: string | null }> {
+    const res = await this.request<{ success?: boolean; data: any }>('/chat/profile/avatar', {
+      method: 'POST',
+      body: JSON.stringify({
+        avatarUrl,
+        userId: userId || this.currentUserId,
+      }),
+    });
+    return res.data;
   }
 
   // ADDED: Group member management API helpers

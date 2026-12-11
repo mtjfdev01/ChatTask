@@ -304,9 +304,13 @@ export const GroupInfoDrawer: React.FC = () => {
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="relative">
                         <div
-                          className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-white text-xs ${user.avatarBg}`}
+                          className={`w-8 h-8 rounded-full overflow-hidden flex items-center justify-center font-bold text-white text-xs ${user.avatarBg}`}
                         >
-                          {user.avatar}
+                          {user.avatarUrl ? (
+                            <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
+                          ) : (
+                            user.avatar
+                          )}
                         </div>
                         <span
                           className={`absolute bottom-0 right-0 w-2 h-2 rounded-full ring-2 ring-white dark:ring-slate-900 ${

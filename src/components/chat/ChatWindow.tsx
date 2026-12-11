@@ -285,6 +285,12 @@ export const ChatWindow: React.FC = () => {
       attType = 'spreadsheet';
     }
 
+    // ADDED: Enforce 15MB limit and avoid unreachable local blob: URLs on FileReader failure
+    if (file.size > 15 * 1024 * 1024) {
+      addToast('File is too large. Maximum attachment size is 15 MB.', 'warning');
+      return;
+    }
+
     const reader = new FileReader();
     reader.onload = () => {
       const resultUrl = reader.result as string;
@@ -300,16 +306,8 @@ export const ChatWindow: React.FC = () => {
     };
 
     reader.onerror = () => {
-      const objectUrl = URL.createObjectURL(file);
-      setPendingAttachment({
-        id: 'att_' + Date.now(),
-        name: file.name,
-        type: attType,
-        url: objectUrl,
-        size: formatFileSize(file.size),
-      });
+      addToast('Could not read the selected file. Please try again.', 'error');
       setShowAttachmentMenu(false);
-      inputRef.current?.focus();
     };
 
     reader.readAsDataURL(file);
@@ -713,11 +711,19 @@ export const ChatWindow: React.FC = () => {
           <div className="relative shrink-0">
             <div
               onClick={() => setIsGroupInfoOpen(true)}
-              className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-white text-xs cursor-pointer ${
+              className={`w-9 h-9 rounded-full overflow-hidden flex items-center justify-center font-bold text-white text-xs cursor-pointer ${
                 activeChat.avatarBg || 'bg-slate-600'
               }`}
             >
-              {activeChat.type === 'direct' && otherUser ? otherUser.avatar : activeChat.name[0]}
+              {activeChat.type === 'direct' && otherUser ? (
+                otherUser.avatarUrl ? (
+                  <img src={otherUser.avatarUrl} alt={otherUser.name} className="w-full h-full object-cover" />
+                ) : (
+                  otherUser.avatar
+                )
+              ) : (
+                activeChat.name[0]
+              )}
             </div>
             {activeChat.type === 'direct' && otherUser?.status === 'online' && (
               <span

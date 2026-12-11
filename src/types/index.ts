@@ -32,6 +32,7 @@ export interface User {
   designation: string;
   department: Department;
   avatar: string; // initials or url
+  avatarUrl?: string; // ADDED: Uploaded profile picture URL / data URL
   avatarBg: string; // Tailwind color or hex
   status: UserStatus;
   lastSeen?: string;
@@ -181,6 +182,8 @@ export interface ChatMessage {
   isDeleted?: boolean;
   deletedAt?: string;
   deletedBy?: string;
+  isEdited?: boolean; // ADDED: Message edit indicator
+  editedAt?: string; // ADDED: Last edited timestamp
 }
 
 export type ChatType = 'direct' | 'group' | 'channel' | 'announcement';

@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Play, Pause } from 'lucide-react';
+import { getDmsBaseUrl } from '../../services/dmsApi';
 
 interface VoiceNotePlayerProps {
   src?: string;
@@ -19,8 +20,9 @@ function dataUrlToBlob(dataUrl: string): Blob | null {
     const commaIdx = dataUrl.indexOf(',');
     if (commaIdx === -1) return null;
     const header = dataUrl.slice(0, commaIdx);
-    const body = dataUrl.slice(commaIdx + 1);
+    const body = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
     const mimeMatch = header.match(/data:([^;]+)/i);
+    // UPDATED: Preserve full mime (or fallback to audio/webm) and strip whitespace before atob
     const mime = mimeMatch ? mimeMatch[1] : 'audio/webm';
     const isBase64 = /;base64/i.test(header);
     const byteString = isBase64 ? atob(body) : decodeURIComponent(body);
@@ -32,6 +34,16 @@ function dataUrlToBlob(dataUrl: string): Blob | null {
   } catch {
     return null;
   }
+}
+
+// ADDED: Resolve relative backend URLs so received audio paths always load
+function resolveAudioSrc(rawSrc?: string): string | undefined {
+  if (!rawSrc) return undefined;
+  if (rawSrc.startsWith('data:') || rawSrc.startsWith('blob:') || /^https?:\/\//i.test(rawSrc)) {
+    return rawSrc;
+  }
+  const base = getDmsBaseUrl().replace(/\/$/, '');
+  return `${base}${rawSrc.startsWith('/') ? '' : '/'}${rawSrc}`;
 }
 
 export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
@@ -61,14 +73,15 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     setProgress(0);
     setActualDuration(0);
 
-    if (!src) {
+    const normalized = resolveAudioSrc(src);
+    if (!normalized) {
       setResolvedSrc(undefined);
       return;
     }
 
-    if (src.startsWith('data:')) {
-      const blob = dataUrlToBlob(src);
-      if (blob) {
+    if (normalized.startsWith('data:')) {
+      const blob = dataUrlToBlob(normalized);
+      if (blob && blob.size > 0) {
         const objectUrl = URL.createObjectURL(blob);
         setResolvedSrc(objectUrl);
         return () => {
@@ -77,7 +90,7 @@ export const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
       }
     }
 
-    setResolvedSrc(src);
+    setResolvedSrc(normalized);
   }, [src]);
 
   // Pause this player when another voice note starts playing (WhatsApp behavior)

@@ -215,6 +215,9 @@ interface AppStoreContextType {
     }
   ) => void;
   reactToMessage: (messageId: string, emoji: string) => void;
+  // ADDED: Edit message & update profile picture actions
+  editMessage: (chatId: string, messageId: string, newText: string) => Promise<boolean>;
+  updateProfileAvatar: (avatarUrl: string | null) => Promise<boolean>;
   deleteMessage: (chatId: string, messageId: string, mode: 'for_me' | 'for_everyone') => Promise<void>;
   archiveMessage: (chatId: string, messageId: string) => void;
   highlightedMessageId: string | null;
@@ -912,6 +915,81 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4000);
   }, []);
+
+  // ADDED: Edit own message with optimistic update & Socket.IO persistence
+  const editMessage = useCallback(
+    async (chatId: string, messageId: string, newText: string): Promise<boolean> => {
+      const userId = String(currentUserId || currentUser?.id || '');
+      const trimmed = String(newText || '').trim();
+      if (!userId || !trimmed) return false;
+
+      const previousList = messagesByChatId[chatId] || [];
+      const targetMsg = previousList.find((m) => m.id === messageId);
+      const nowIso = new Date().toISOString();
+
+      setMessagesByChatId((prev) => ({
+        ...prev,
+        [chatId]: (prev[chatId] || []).map((m) =>
+          m.id === messageId
+            ? { ...m, text: trimmed, isEdited: true, editedAt: nowIso }
+            : m
+        ),
+      }));
+
+      setChats((prev) =>
+        prev.map((c) => {
+          if (c.id !== chatId || !c.lastMessage) return c;
+          if (
+            targetMsg &&
+            c.lastMessage.senderId === targetMsg.senderId &&
+            c.lastMessage.timestamp === targetMsg.timestamp
+          ) {
+            return {
+              ...c,
+              lastMessage: { ...c.lastMessage, text: trimmed },
+            };
+          }
+          return c;
+        })
+      );
+
+      try {
+        await dmsApi.editChatMessage(messageId, trimmed, userId);
+        addToast('Message updated.', 'success');
+        return true;
+      } catch (err: any) {
+        setMessagesByChatId((prev) => ({
+          ...prev,
+          [chatId]: previousList,
+        }));
+        addToast(err?.message || 'Failed to edit message.', 'error');
+        return false;
+      }
+    },
+    [currentUserId, currentUser?.id, messagesByChatId, addToast]
+  );
+
+  // ADDED: Upload/update current user's profile picture and sync across chats
+  const updateProfileAvatar = useCallback(
+    async (avatarUrl: string | null): Promise<boolean> => {
+      const userId = String(currentUserId || currentUser?.id || '');
+      if (!userId) return false;
+
+      try {
+        const res = await dmsApi.updateProfileAvatar(avatarUrl, userId);
+        const nextUrl = res?.avatarUrl || undefined;
+        setUsers((prev) =>
+          prev.map((u) => (String(u.id) === userId ? { ...u, avatarUrl: nextUrl } : u))
+        );
+        addToast(nextUrl ? 'Profile picture updated.' : 'Profile picture removed.', 'success');
+        return true;
+      } catch (err: any) {
+        addToast(err?.message || 'Failed to update profile picture.', 'error');
+        return false;
+      }
+    },
+    [currentUserId, currentUser?.id, addToast]
+  );
 
   const deleteMessage = useCallback(
     async (chatId: string, messageId: string, mode: 'for_me' | 'for_everyone') => {
@@ -1738,6 +1816,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           for (const cid of Object.keys(nextMap)) {
             if (targetCid && cid !== targetCid) continue;
             const list = nextMap[cid];
+            const convObj = chats.find((c) => c.id === cid);
+            const isGroupChat = convObj?.type === 'group';
+            const groupParticipants = (convObj?.participantIds || []).map(String);
             let listChanged = false;
             const updatedList: ChatMessage[] = list.map((m) => {
               if (idSet && !idSet.has(String(m.id))) return m;
@@ -1747,11 +1828,24 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 const readBy = { ...(m.readBy || {}), [userId]: timestamp };
                 const deliveredTo = { ...(m.deliveredTo || {}), [userId]: timestamp };
                 listChanged = true;
-                return { ...m, status: 'read' as const, readBy, deliveredTo };
+                // UPDATED: For group chats, only mark status='read' when ALL other participants have read
+                let nextStatus: 'sent' | 'delivered' | 'read' = 'read';
+                if (isGroupChat && groupParticipants.length > 1) {
+                  const others = groupParticipants.filter((p) => p !== String(m.senderId));
+                  const allRead = others.length === 0 || others.every((p) => Boolean(readBy[p]));
+                  const allDelivered = others.length === 0 || others.every((p) => Boolean(deliveredTo[p]));
+                  nextStatus = allRead ? 'read' : allDelivered ? 'delivered' : (m.status === 'read' ? 'read' : 'sent');
+                }
+                return { ...m, status: nextStatus, readBy, deliveredTo };
               } else if (status === 'delivered') {
                 const deliveredTo = { ...(m.deliveredTo || {}), [userId]: timestamp };
                 listChanged = true;
-                const nextStatus: 'sent' | 'delivered' | 'read' = m.status === 'read' ? 'read' : 'delivered';
+                let nextStatus: 'sent' | 'delivered' | 'read' = m.status === 'read' ? 'read' : 'delivered';
+                if (isGroupChat && groupParticipants.length > 1 && m.status !== 'read') {
+                  const others = groupParticipants.filter((p) => p !== String(m.senderId));
+                  const allDelivered = others.length === 0 || others.every((p) => Boolean(deliveredTo[p]));
+                  nextStatus = allDelivered ? 'delivered' : 'sent';
+                }
                 return { ...m, status: nextStatus, deliveredTo };
               }
               return m;
@@ -1773,11 +1867,19 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 ? { ...(c.lastMessage.readBy || {}), [userId]: timestamp }
                 : c.lastMessage.readBy;
               const updatedDeliveredTo = { ...(c.lastMessage.deliveredTo || {}), [userId]: timestamp };
+              // UPDATED: Group lastMessage only becomes 'read' when all other group participants read it
+              let nextLastStatus = status === 'read' ? 'read' : (c.lastMessage.status === 'read' ? 'read' : 'delivered');
+              if (c.type === 'group' && (c.participantIds || []).length > 1) {
+                const others = (c.participantIds || []).map(String).filter((p) => p !== String(c.lastMessage?.senderId));
+                const allRead = others.length === 0 || others.every((p) => Boolean(updatedReadBy?.[p]));
+                const allDelivered = others.length === 0 || others.every((p) => Boolean(updatedDeliveredTo?.[p]));
+                nextLastStatus = allRead ? 'read' : allDelivered ? 'delivered' : 'sent';
+              }
               return {
                 ...c,
                 lastMessage: {
                   ...c.lastMessage,
-                  status: status as 'read' | 'delivered',
+                  status: nextLastStatus as 'sent' | 'delivered' | 'read',
                   readBy: updatedReadBy,
                   deliveredTo: updatedDeliveredTo,
                 },
@@ -2088,6 +2190,57 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           }
           return [{ ...updatedConv, isDraft: false }, ...prev];
         });
+      })
+    );
+
+    // ADDED: 7. Real-time Message Edited & Profile Picture Updated listeners
+    unsubs.push(
+      chatSocket.on('message_edited', (editedMsg: any) => {
+        if (!editedMsg?.id || !editedMsg?.chatId) return;
+        const targetChatId = editedMsg.chatId;
+        setMessagesByChatId((prev) => {
+          const list = prev[targetChatId];
+          if (!list) return prev;
+          return {
+            ...prev,
+            [targetChatId]: list.map((m) =>
+              m.id === editedMsg.id
+                ? {
+                    ...m,
+                    text: editedMsg.text,
+                    isEdited: true,
+                    editedAt: editedMsg.editedAt || new Date().toISOString(),
+                  }
+                : m
+            ),
+          };
+        });
+        setChats((prev) =>
+          prev.map((c) => {
+            if (c.id !== targetChatId || !c.lastMessage) return c;
+            if (
+              c.lastMessage.senderId === String(editedMsg.senderId) &&
+              c.lastMessage.timestamp === editedMsg.timestamp
+            ) {
+              return {
+                ...c,
+                lastMessage: { ...c.lastMessage, text: editedMsg.text },
+              };
+            }
+            return c;
+          })
+        );
+      })
+    );
+
+    unsubs.push(
+      chatSocket.on('user_avatar_updated', (payload: any) => {
+        if (!payload?.userId) return;
+        const uid = String(payload.userId);
+        const nextUrl = payload.avatarUrl || undefined;
+        setUsers((prev) =>
+          prev.map((u) => (String(u.id) === uid ? { ...u, avatarUrl: nextUrl } : u))
+        );
       })
     );
 
@@ -3513,6 +3666,8 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         sendTypingIndicator,
         sendMessage,
         reactToMessage,
+        editMessage,
+        updateProfileAvatar,
         deleteMessage,
         archiveMessage,
         addGroupMembers,

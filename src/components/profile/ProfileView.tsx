@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { dmsApi, formatDepartmentName } from '../../services/dmsApi';
 import type { User as AppUser } from '../../types';
@@ -27,13 +27,46 @@ import {
   Building2,
   Key,
   ShieldAlert,
+  Camera,
+  Trash2,
 } from 'lucide-react';
+
+// ADDED: Compress & resize uploaded profile image to a crisp 256x256 JPEG data URL
+function resizeAvatarToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        const minDim = Math.min(img.width, img.height);
+        const sx = (img.width - minDim) / 2;
+        const sy = (img.height - minDim) / 2;
+        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = () => reject(new Error('Could not read image file.'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 export const ProfileView: React.FC = () => {
   const {
     currentUser,
     logout,
     refreshDmsData,
+    updateProfileAvatar,
     isLoadingDms,
     isDark,
     toggleTheme,
@@ -51,6 +84,8 @@ export const ProfileView: React.FC = () => {
   const [directReports, setDirectReports] = useState<AppUser[]>([]);
   const [isLoadingDirectReports, setIsLoadingDirectReports] = useState(false);
   const [directReportsError, setDirectReportsError] = useState<string | null>(null);
+  const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const pushSupported = supportsPushNotifications();
 
   useEffect(() => {
@@ -149,10 +184,67 @@ export const ProfileView: React.FC = () => {
       <div className="p-6 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
         <div className="max-w-2xl mx-auto">
           <div className="flex items-center gap-4">
-            <div
-              className={`w-16 h-16 rounded-2xl flex items-center justify-center text-white text-2xl font-bold shadow-md shrink-0 ${currentUser.avatarBg}`}
-            >
-              {currentUser.avatar}
+            {/* ADDED: Profile picture with upload & remove controls */}
+            <div className="relative shrink-0 group">
+              <div
+                className={`w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center text-white text-2xl font-bold shadow-md ${currentUser.avatarBg}`}
+              >
+                {currentUser.avatarUrl ? (
+                  <img
+                    src={currentUser.avatarUrl}
+                    alt={currentUser.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  currentUser.avatar
+                )}
+              </div>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  if (!file.type.startsWith('image/')) {
+                    addToast('Please select a valid image file.', 'warning');
+                    return;
+                  }
+                  try {
+                    setIsUpdatingAvatar(true);
+                    const compressed = await resizeAvatarToDataUrl(file);
+                    await updateProfileAvatar(compressed);
+                  } catch (err: any) {
+                    addToast(err?.message || 'Could not process profile picture.', 'error');
+                  } finally {
+                    setIsUpdatingAvatar(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={isUpdatingAvatar}
+                onClick={() => avatarInputRef.current?.click()}
+                className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center justify-center border-2 border-white dark:border-slate-900 transition-transform active:scale-95 disabled:opacity-50 cursor-pointer"
+                title="Change profile picture"
+                aria-label="Change profile picture"
+              >
+                <Camera className="w-3.5 h-3.5" />
+              </button>
+              {currentUser.avatarUrl && (
+                <button
+                  type="button"
+                  disabled={isUpdatingAvatar}
+                  onClick={() => void updateProfileAvatar(null)}
+                  className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-rose-600 hover:bg-rose-700 text-white shadow flex items-center justify-center border-2 border-white dark:border-slate-900 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-50 cursor-pointer"
+                  title="Remove profile picture"
+                  aria-label="Remove profile picture"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
             </div>
 
             <div className="min-w-0 flex-1">

@@ -140,6 +140,15 @@ class ChatSocketService {
         this.triggerLocalEvent('group_members_updated', payload);
       });
 
+      // ADDED: Forward real-time message edits & profile picture updates
+      this.socket.on('message_edited', (payload: any) => {
+        this.triggerLocalEvent('message_edited', payload);
+      });
+
+      this.socket.on('user_avatar_updated', (payload: any) => {
+        this.triggerLocalEvent('user_avatar_updated', payload);
+      });
+
       this.socket.on('typing_indicator', (payload: any) => {
         this.triggerLocalEvent('typing_indicator', payload);
       });
@@ -224,6 +233,34 @@ class ChatSocketService {
           resolve(ack);
         }
       });
+    });
+  }
+
+  // ADDED: Edit chat messages over Socket.IO with acknowledgement
+  public editMessage(messageId: string, text: string, userId?: string): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (!this.socket?.connected) {
+        reject(new Error('Socket not connected'));
+        return;
+      }
+      const timeout = setTimeout(() => {
+        reject(new Error('Socket edit_message timed out'));
+      }, 8000);
+
+      this.socket.emit(
+        'edit_message',
+        { messageId, text, userId: userId || this.currentUserId },
+        (ack: any) => {
+          clearTimeout(timeout);
+          if (ack?.success && ack?.data) {
+            resolve(ack.data);
+          } else if (ack?.success === false) {
+            reject(new Error(ack?.message || 'Failed to edit message via socket'));
+          } else {
+            resolve(ack);
+          }
+        }
+      );
     });
   }
 
