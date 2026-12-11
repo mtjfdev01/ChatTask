@@ -52,9 +52,13 @@ export const ChatList: React.FC = () => {
       // Never display draft conversations in the visible Chat List
       if (chat.isDraft) return false;
 
-      // Channels, announcements, and task-linked chats are permanent; direct/groups require at least 1 message
-      const isChannelOrTask = chat.type === 'channel' || chat.type === 'announcement' || Boolean(chat.linkedTaskId);
-      if (!isChannelOrTask && !chat.lastMessage) return false;
+      // UPDATED: Channels, announcements, groups, and task-linked chats are permanent; direct chats require at least 1 message
+      const isChannelGroupOrTask =
+        chat.type === 'channel' ||
+        chat.type === 'announcement' ||
+        chat.type === 'group' ||
+        Boolean(chat.linkedTaskId);
+      if (!isChannelGroupOrTask && !chat.lastMessage) return false;
 
       // Must be an authorized participant
       const isParticipant =

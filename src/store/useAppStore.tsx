@@ -185,6 +185,9 @@ interface AppStoreContextType {
   markChatReadIfViewing: (chatId: string | null | undefined, userId?: string) => void;
   createChat: (data: { name: string; type: 'direct' | 'group' | 'channel'; participantIds: string[]; department?: Department }) => string;
   deleteChat: (chatId: string) => Promise<boolean>;
+  // ADDED: Group member management actions
+  addGroupMembers: (chatId: string, userIds: string[]) => Promise<boolean>;
+  removeGroupMember: (chatId: string, memberId: string) => Promise<boolean>;
   openTaskChat: (taskId: string) => void;
 
   // Messages
@@ -1860,10 +1863,14 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       chatSocket.on('conversation_saved', (conv: any) => {
         if (!conv?.id) return;
 
-        // Direct and group conversations must have at least 1 message before appearing in Chat List
-        const isChannelOrTask = conv.type === 'channel' || conv.type === 'announcement' || Boolean(conv.linkedTaskId);
+        // UPDATED: Channels, announcements, groups, and task-linked chats are permanent even without messages
+        const isChannelGroupOrTask =
+          conv.type === 'channel' ||
+          conv.type === 'announcement' ||
+          conv.type === 'group' ||
+          Boolean(conv.linkedTaskId);
         const hasMessages = Boolean(conv.lastMessage && (conv.lastMessage.text || conv.lastMessage.type));
-        if (!isChannelOrTask && !hasMessages) return;
+        if (!isChannelGroupOrTask && !hasMessages) return;
 
         // Current user must be a participant
         const uid = String(currentUserId);
@@ -2044,6 +2051,45 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
     // Request presence snapshot upon socket listener attachment
     chatSocket.requestPresenceSync();
+
+    // ADDED: 6. Group Member Management (Real-time sync for adding/removing members)
+    unsubs.push(
+      chatSocket.on('group_members_updated', (payload: any) => {
+        const updatedConv = payload?.conversation;
+        const convId = payload?.conversationId || updatedConv?.id;
+        if (!convId || !updatedConv) return;
+
+        const uid = String(currentUserId);
+        const removedIds = Array.isArray(payload?.removedUserIds)
+          ? payload.removedUserIds.map(String)
+          : [];
+
+        if (removedIds.includes(uid)) {
+          setChats((prev) => prev.filter((c) => c.id !== convId));
+          setActiveChatIdState((prev) => (prev === convId ? null : prev));
+          addToast(`You are no longer a member of "${updatedConv.name || 'this group'}".`, 'info');
+          return;
+        }
+
+        setChats((prev) => {
+          const exists = prev.some((c) => c.id === convId);
+          if (exists) {
+            return prev.map((c) =>
+              c.id === convId
+                ? {
+                    ...c,
+                    ...updatedConv,
+                    isDraft: false,
+                    lastMessage: updatedConv.lastMessage || c.lastMessage,
+                    unreadCounts: updatedConv.unreadCounts || c.unreadCounts,
+                  }
+                : c
+            );
+          }
+          return [{ ...updatedConv, isDraft: false }, ...prev];
+        });
+      })
+    );
 
     // 5. Message Deleted (Real-time sync for "Delete for Me" & "Delete for Everyone")
     unsubs.push(
@@ -3203,9 +3249,12 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   // Create new chat
   // Rule: Selecting a colleague creates a local draft chat. It must NOT appear in either user's Chat List
   // and must NOT be saved to the backend until the first message is sent and successfully persisted.
+  // UPDATED: Channels and Groups persist immediately in PostgreSQL even before the first message is sent.
+  // Direct 1:1 chats still start as local drafts until the first message is sent.
   const createChat = useCallback(
     (data: { name: string; type: 'direct' | 'group' | 'channel'; participantIds: string[]; department?: Department }) => {
       const isChannel = data.type === 'channel';
+      const isPersistent = isChannel || data.type === 'group';
 
       // Deterministic conversation ID for direct chats (dm_min_max)
       let chatId = 'chat_' + Date.now();
@@ -3223,7 +3272,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         adminIds: [currentUser.id],
         department: data.department || currentUser.department,
         unreadCounts: {},
-        isDraft: !isChannel, // Only channels are permanent immediately; direct and group chats start as drafts
+        isDraft: !isPersistent, // Channels & groups are permanent immediately; direct chats start as drafts
       };
 
       setChats((prev) => {
@@ -3239,17 +3288,67 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setActiveMobileTab('chats');
       setIsNewChatModalOpen(false);
 
-      // ONLY persist persistent channels immediately.
-      // Direct and group chats must NOT be saved to backend or broadcast until the first message is sent!
-      if (isChannel) {
+      // Persist channels and groups immediately in PostgreSQL so they remain visible on reload
+      if (isPersistent) {
         dmsApi.saveConversation(newChat).catch((err) => {
           console.warn('Failed to persist conversation to DMS backend:', err?.message);
+          addToast('Could not save group to server. Please try again.', 'error');
         });
       }
 
       return chatId;
     },
-    [currentUser]
+    [currentUser, addToast]
+  );
+
+  // ADDED: Add members to a group conversation with real-time state & backend persistence
+  const addGroupMembers = useCallback(
+    async (chatId: string, userIds: string[]): Promise<boolean> => {
+      if (!chatId || !Array.isArray(userIds) || userIds.length === 0) return false;
+      try {
+        const updatedConv = await dmsApi.addGroupMembers(chatId, userIds);
+        if (updatedConv) {
+          setChats((prev) =>
+            prev.map((c) => (c.id === chatId ? { ...c, ...updatedConv, isDraft: false } : c))
+          );
+        }
+        addToast(
+          userIds.length === 1 ? 'Member added to group.' : `${userIds.length} members added to group.`,
+          'success'
+        );
+        return true;
+      } catch (err: any) {
+        addToast(err?.message || 'Failed to add members.', 'error');
+        return false;
+      }
+    },
+    [addToast]
+  );
+
+  // ADDED: Remove a member (or leave group) with real-time state & backend persistence
+  const removeGroupMember = useCallback(
+    async (chatId: string, memberId: string): Promise<boolean> => {
+      if (!chatId || !memberId) return false;
+      try {
+        const updatedConv = await dmsApi.removeGroupMember(chatId, memberId);
+        const isSelf = String(memberId) === String(currentUser.id);
+        if (isSelf) {
+          setChats((prev) => prev.filter((c) => c.id !== chatId));
+          setActiveChatIdState((prev) => (prev === chatId ? null : prev));
+          addToast('You left the group.', 'info');
+        } else if (updatedConv) {
+          setChats((prev) =>
+            prev.map((c) => (c.id === chatId ? { ...c, ...updatedConv, isDraft: false } : c))
+          );
+          addToast('Member removed from group.', 'success');
+        }
+        return true;
+      } catch (err: any) {
+        addToast(err?.message || 'Failed to remove member.', 'error');
+        return false;
+      }
+    },
+    [currentUser.id, addToast]
   );
 
   // Delete chat conversation
@@ -3416,6 +3515,8 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         reactToMessage,
         deleteMessage,
         archiveMessage,
+        addGroupMembers,
+        removeGroupMember,
         highlightedMessageId,
         setHighlightedMessageId,
         replyMessage,

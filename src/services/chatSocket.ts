@@ -131,6 +131,15 @@ class ChatSocketService {
         this.triggerLocalEvent('conversation_deleted', payload);
       });
 
+      // ADDED: Forward real-time message deletion & group membership updates from Socket.IO
+      this.socket.on('message_deleted', (payload: any) => {
+        this.triggerLocalEvent('message_deleted', payload);
+      });
+
+      this.socket.on('group_members_updated', (payload: any) => {
+        this.triggerLocalEvent('group_members_updated', payload);
+      });
+
       this.socket.on('typing_indicator', (payload: any) => {
         this.triggerLocalEvent('typing_indicator', payload);
       });
@@ -192,6 +201,62 @@ class ChatSocketService {
     if (this.socket?.connected) {
       this.socket.emit('get_presence');
     }
+  }
+
+  // ADDED: Send chat messages directly over Socket.IO with acknowledgement
+  public sendMessage(payload: any): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (!this.socket?.connected) {
+        reject(new Error('Socket not connected'));
+        return;
+      }
+      const timeout = setTimeout(() => {
+        reject(new Error('Socket send_message timed out'));
+      }, 8000);
+
+      this.socket.emit('send_message', payload, (ack: any) => {
+        clearTimeout(timeout);
+        if (ack?.success && ack?.data) {
+          resolve(ack.data);
+        } else if (ack?.success === false) {
+          reject(new Error(ack?.message || 'Failed to send message via socket'));
+        } else {
+          resolve(ack);
+        }
+      });
+    });
+  }
+
+  // ADDED: Delete chat messages over Socket.IO with acknowledgement
+  public deleteMessage(
+    messageId: string,
+    mode: 'for_me' | 'for_everyone',
+    userId?: string
+  ): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (!this.socket?.connected) {
+        reject(new Error('Socket not connected'));
+        return;
+      }
+      const timeout = setTimeout(() => {
+        reject(new Error('Socket delete_message timed out'));
+      }, 8000);
+
+      this.socket.emit(
+        'delete_message',
+        { messageId, mode, userId: userId || this.currentUserId },
+        (ack: any) => {
+          clearTimeout(timeout);
+          if (ack?.success && ack?.data) {
+            resolve(ack.data);
+          } else if (ack?.success === false) {
+            reject(new Error(ack?.message || 'Failed to delete message via socket'));
+          } else {
+            resolve(ack);
+          }
+        }
+      );
+    });
   }
 
   public joinConversation(conversationId: string): void {

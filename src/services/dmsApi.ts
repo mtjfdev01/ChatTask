@@ -1939,37 +1939,85 @@ class DmsApiService {
 
   /**
    * Soft-delete / archive a chat message ("for_me" or "for_everyone") in PostgreSQL
+   * UPDATED: Uses Socket.IO first with REST fallback when disconnected
    */
   async deleteChatMessage(
     messageId: string,
     mode: 'for_me' | 'for_everyone',
     userId?: string
   ): Promise<{ success: boolean; mode: 'for_me' | 'for_everyone'; message?: any }> {
+    const uid = userId || this.currentUserId;
+    if (chatSocket.isConnected()) {
+      try {
+        return await chatSocket.deleteMessage(messageId, mode, uid);
+      } catch (err: any) {
+        if (!String(err?.message || '').includes('Socket')) {
+          throw err;
+        }
+      }
+    }
     const res = await this.request<{ success?: boolean; data: any }>(
       `/chat/messages/${encodeURIComponent(messageId)}/delete`,
       {
         method: 'POST',
         body: JSON.stringify({
           mode,
-          userId: userId || this.currentUserId,
+          userId: uid,
         }),
       }
     );
     return res.data || { success: true, mode };
   }
 
+  // ADDED: Group member management API helpers
+  async addGroupMembers(chatId: string, userIds: string[]): Promise<Chat> {
+    const res = await this.request<{ success?: boolean; data: any }>(
+      `/chat/conversations/${encodeURIComponent(chatId)}/members`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ userIds }),
+      }
+    );
+    return res.data;
+  }
+
+  async removeGroupMember(chatId: string, memberId: string): Promise<Chat> {
+    const res = await this.request<{ success?: boolean; data: any }>(
+      `/chat/conversations/${encodeURIComponent(chatId)}/members/${encodeURIComponent(memberId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    return res.data;
+  }
+
   /**
    * Persist a new chat message to ERP-Task database
+   * UPDATED: Sends via Socket.IO primary transport instead of REST API, with REST fallback only if socket is offline
    */
   async sendChatMessage(msg: Partial<ChatMessage>): Promise<ChatMessage> {
-    const res = await this.request<{ success?: boolean; data: any }>('/chat/messages', {
-      method: 'POST',
-      body: JSON.stringify({
-        ...msg,
-        status: msg.status || 'sent',
-      }),
-    });
-    const m = res.data;
+    const payload = {
+      ...msg,
+      status: msg.status || 'sent',
+    };
+
+    let m: any;
+    if (chatSocket.isConnected()) {
+      try {
+        m = await chatSocket.sendMessage(payload);
+      } catch (err: any) {
+        console.warn('Socket send_message fallback to REST:', err?.message);
+      }
+    }
+
+    if (!m) {
+      const res = await this.request<{ success?: boolean; data: any }>('/chat/messages', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      m = res.data;
+    }
+
     return {
       id: m.id,
       chatId: m.chatId,

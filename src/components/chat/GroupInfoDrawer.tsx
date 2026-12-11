@@ -1,17 +1,17 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { TaskCard } from '../tasks/TaskCard';
 import { formatLastSeen } from '../../services/dmsApi';
 import {
   X,
-  Users,
   Shield,
   FileText,
-  Image as ImageIcon,
-  CheckCircle2,
-  ListTodo,
-  ExternalLink,
   Trash2,
+  UserPlus,
+  UserMinus,
+  LogOut,
+  Search,
+  Check,
 } from 'lucide-react';
 
 export const GroupInfoDrawer: React.FC = () => {
@@ -21,18 +21,77 @@ export const GroupInfoDrawer: React.FC = () => {
     setIsGroupInfoOpen,
     currentUser,
     getUserById,
-    tasks,
+    users,
     chatMessages,
-    setActiveChatId,
-    chats,
     getTasksForChat,
     deleteChat,
+    addGroupMembers,
+    removeGroupMember,
   } = useAppStore();
 
   const [activeTab, setActiveTab] = useState<'members' | 'tasks' | 'media'>('members');
   const [isDeleting, setIsDeleting] = useState(false);
+  // ADDED: Group member management state
+  const [showAddMembers, setShowAddMembers] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [isUpdatingMembers, setIsUpdatingMembers] = useState(false);
+
+  const isGroup = activeChat?.type === 'group';
+  const isGroupAdmin = Boolean(
+    activeChat &&
+      isGroup &&
+      (activeChat.adminIds || []).map(String).includes(String(currentUser.id))
+  );
+
+  const availableUsersToAdd = useMemo(() => {
+    if (!activeChat || !isGroup) return [];
+    const existingSet = new Set((activeChat.participantIds || []).map(String));
+    const q = memberSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (existingSet.has(String(u.id))) return false;
+      if (!q) return true;
+      return (
+        u.name.toLowerCase().includes(q) ||
+        (u.designation || '').toLowerCase().includes(q) ||
+        (u.department || '').toLowerCase().includes(q)
+      );
+    });
+  }, [activeChat, isGroup, users, memberSearch]);
 
   if (!isGroupInfoOpen || !activeChat) return null;
+
+  const handleAddSelectedMembers = async () => {
+    if (selectedUserIds.length === 0 || isUpdatingMembers) return;
+    setIsUpdatingMembers(true);
+    try {
+      const ok = await addGroupMembers(activeChat.id, selectedUserIds);
+      if (ok) {
+        setSelectedUserIds([]);
+        setMemberSearch('');
+        setShowAddMembers(false);
+      }
+    } finally {
+      setIsUpdatingMembers(false);
+    }
+  };
+
+  const handleRemoveMember = async (memberId: string, memberName: string) => {
+    const isSelf = String(memberId) === String(currentUser.id);
+    const promptMsg = isSelf
+      ? `Leave "${activeChat.name}"?`
+      : `Remove ${memberName} from "${activeChat.name}"?`;
+    if (!window.confirm(promptMsg)) return;
+    setIsUpdatingMembers(true);
+    try {
+      const ok = await removeGroupMember(activeChat.id, memberId);
+      if (ok && isSelf) {
+        setIsGroupInfoOpen(false);
+      }
+    } finally {
+      setIsUpdatingMembers(false);
+    }
+  };
 
   const handleDelete = async () => {
     if (!window.confirm(`Are you sure you want to delete "${activeChat.name}"? This will permanently remove it.`)) {
@@ -130,16 +189,117 @@ export const GroupInfoDrawer: React.FC = () => {
         <div className="flex-1 overflow-y-auto p-4">
           {/* Members Tab */}
           {activeTab === 'members' && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
+              {/* ADDED: Admin Add-Member controls for Group Chats */}
+              {isGroup && isGroupAdmin && (
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddMembers((prev) => !prev);
+                      setSelectedUserIds([]);
+                      setMemberSearch('');
+                    }}
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 rounded-xl border border-emerald-200 dark:border-emerald-800/60 transition-colors cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>{showAddMembers ? 'Close Add Members' : 'Add Group Members'}</span>
+                  </button>
+
+                  {showAddMembers && (
+                    <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={memberSearch}
+                          onChange={(e) => setMemberSearch(e.target.value)}
+                          placeholder="Search colleagues to add..."
+                          className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
+                        />
+                      </div>
+
+                      <div className="max-h-40 overflow-y-auto space-y-1">
+                        {availableUsersToAdd.length === 0 ? (
+                          <p className="text-[11px] text-slate-400 text-center py-3">
+                            No available colleagues to add.
+                          </p>
+                        ) : (
+                          availableUsersToAdd.map((u) => {
+                            const uid = String(u.id);
+                            const isSelected = selectedUserIds.includes(uid);
+                            return (
+                              <button
+                                key={uid}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedUserIds((prev) =>
+                                    prev.includes(uid)
+                                      ? prev.filter((id) => id !== uid)
+                                      : [...prev, uid]
+                                  )
+                                }
+                                className={`w-full flex items-center justify-between gap-2 p-2 rounded-lg text-left transition-colors ${
+                                  isSelected
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/50'
+                                    : 'hover:bg-white dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <div
+                                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 ${u.avatarBg}`}
+                                  >
+                                    {u.avatar}
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                                      {u.name}
+                                    </p>
+                                    <p className="text-[10px] text-slate-400 truncate">
+                                      {u.designation || u.department}
+                                    </p>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`w-4 h-4 rounded-full flex items-center justify-center border shrink-0 ${
+                                    isSelected
+                                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                                      : 'border-slate-300 dark:border-slate-600'
+                                  }`}
+                                >
+                                  {isSelected && <Check className="w-3 h-3" />}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleAddSelectedMembers}
+                        disabled={selectedUserIds.length === 0 || isUpdatingMembers}
+                        className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {isUpdatingMembers
+                          ? 'Adding...'
+                          : `Add Selected (${selectedUserIds.length})`}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {activeChat.participantIds.map((userId) => {
                 const user = getUserById(userId);
                 if (!user) return null;
-                const isAdmin = activeChat.adminIds.includes(userId);
+                const isAdmin = (activeChat.adminIds || []).map(String).includes(String(userId));
+                const isSelf = String(userId) === String(currentUser.id);
 
                 return (
                   <div
                     key={userId}
-                    className="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="relative">
@@ -159,8 +319,14 @@ export const GroupInfoDrawer: React.FC = () => {
                           <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {user.name}
                           </p>
-                          {user.id === currentUser.id && (
+                          {isSelf && (
                             <span className="text-[10px] text-slate-400">(You)</span>
+                          )}
+                          {isGroup && isAdmin && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                              <Shield className="w-2.5 h-2.5" />
+                              Admin
+                            </span>
                           )}
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -172,15 +338,34 @@ export const GroupInfoDrawer: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* {isAdmin && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
-                        <Shield className="w-3 h-3" />
-                        Admin
-                      </span>
-                    )} */}
+                    {isGroup && isGroupAdmin && !isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMember(String(userId), user.name)}
+                        disabled={isUpdatingMembers}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors shrink-0 disabled:opacity-50"
+                        title={`Remove ${user.name}`}
+                        aria-label={`Remove ${user.name}`}
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 );
               })}
+
+              {/* ADDED: Leave Group button for group members */}
+              {isGroup && (
+                <button
+                  type="button"
+                  onClick={() => handleRemoveMember(String(currentUser.id), currentUser.name)}
+                  disabled={isUpdatingMembers}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/80 dark:hover:bg-amber-900/50 rounded-xl border border-amber-200/80 dark:border-amber-900/50 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Leave Group</span>
+                </button>
+              )}
             </div>
           )}
 
