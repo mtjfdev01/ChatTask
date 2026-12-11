@@ -1825,8 +1825,8 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
               // Without explicit ids, only upgrade own outbound messages awaiting receipt
               if (!idSet && String(m.senderId) === String(userId)) return m;
               if (status === 'read') {
-                const readBy = { ...(m.readBy || {}), [userId]: timestamp };
-                const deliveredTo = { ...(m.deliveredTo || {}), [userId]: timestamp };
+                const readBy: Record<string, string> = { ...(m.readBy || {}), [userId]: timestamp };
+                const deliveredTo: Record<string, string> = { ...(m.deliveredTo || {}), [userId]: timestamp };
                 listChanged = true;
                 // UPDATED: For group chats, only mark status='read' when ALL other participants have read
                 let nextStatus: 'sent' | 'delivered' | 'read' = 'read';
@@ -1838,7 +1838,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
                 }
                 return { ...m, status: nextStatus, readBy, deliveredTo };
               } else if (status === 'delivered') {
-                const deliveredTo = { ...(m.deliveredTo || {}), [userId]: timestamp };
+                const deliveredTo: Record<string, string> = { ...(m.deliveredTo || {}), [userId]: timestamp };
                 listChanged = true;
                 let nextStatus: 'sent' | 'delivered' | 'read' = m.status === 'read' ? 'read' : 'delivered';
                 if (isGroupChat && groupParticipants.length > 1 && m.status !== 'read') {
@@ -1863,10 +1863,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
           prev.map((c) => {
             if (targetCid && c.id !== targetCid) return c;
             if (c.lastMessage && (status === 'read' || status === 'delivered')) {
-              const updatedReadBy = status === 'read'
+              const updatedReadBy: Record<string, string> | undefined = status === 'read'
                 ? { ...(c.lastMessage.readBy || {}), [userId]: timestamp }
                 : c.lastMessage.readBy;
-              const updatedDeliveredTo = { ...(c.lastMessage.deliveredTo || {}), [userId]: timestamp };
+              const updatedDeliveredTo: Record<string, string> = { ...(c.lastMessage.deliveredTo || {}), [userId]: timestamp };
               // UPDATED: Group lastMessage only becomes 'read' when all other group participants read it
               let nextLastStatus = status === 'read' ? 'read' : (c.lastMessage.status === 'read' ? 'read' : 'delivered');
               if (c.type === 'group' && (c.participantIds || []).length > 1) {
@@ -2499,7 +2499,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
     ) => {
       const now = new Date().toISOString();
-      const newMsgId = 'msg_' + Date.now();
+      const newMsgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       let type: ChatMessage['type'] = 'text';
 
       if (options?.taskId) {

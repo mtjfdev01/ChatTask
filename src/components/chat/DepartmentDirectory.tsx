@@ -159,15 +159,16 @@ export const DepartmentDirectory: React.FC<DepartmentDirectoryProps> = ({
         const meta = getDepartmentMeta(deptId);
         const deptUsers = users.filter((u) => u.department?.toLowerCase() === deptId.toLowerCase());
         const isOpen = !!openDepartments[deptId];
+        const hasHoveredMember = deptUsers.some((user) => user.id === hoveredUserId);
         const Icon = getDepartmentIcon(deptId);
 
         return (
           <div
             key={deptId}
-            className={`rounded-xl border transition-all duration-150 overflow-hidden ${
+            className={`relative rounded-xl border transition-all duration-150 ${
               isOpen
-                ? `${meta.borderColor} bg-white dark:bg-slate-900 shadow-2xs`
-                : 'border-slate-200/70 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
+                ? `${hasHoveredMember ? 'z-20' : ''} overflow-visible ${meta.borderColor} bg-white dark:bg-slate-900 shadow-2xs`
+                : 'overflow-hidden border-slate-200/70 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/70'
             }`}
           >
             {/* Department Dropdown Header */}
@@ -327,9 +328,6 @@ export const DepartmentDirectory: React.FC<DepartmentDirectoryProps> = ({
                               </span>
                               <span className="text-[10px] text-slate-300 mt-0.5 block">
                                 Department: <span className="font-semibold text-white">{meta.label}</span>
-                              </span>
-                              <span className="text-[10px] text-slate-400 mt-0.5 block">
-                                 User ID: <span className="font-mono text-emerald-400">#{user.id}</span>
                               </span>
                               {user.managerName && (
                                 <span className="text-[10px] text-slate-300 mt-0.5 block">

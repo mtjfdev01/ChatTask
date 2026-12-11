@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { TaskAttachment } from '../../types';
 import { getDmsBaseUrl } from '../../services/dmsApi';
-import { FileText, Download, Eye, ExternalLink, X, Image as ImageIcon } from 'lucide-react';
+import { FileText, Download, ExternalLink, X, Image as ImageIcon } from 'lucide-react';
 
 interface AttachmentPreviewProps {
   attachment: TaskAttachment;
@@ -104,8 +104,7 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({ attachment
   // Modal content rendered through Portal to escape chat DOM hierarchy and stacking contexts
   const modalContent = isPreviewOpen ? (
     <div
-      className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in duration-150 cursor-pointer"
-      onClick={handleClose}
+      className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       aria-label={`Preview of ${attachment.name}`}
@@ -208,33 +207,17 @@ export const AttachmentPreview: React.FC<AttachmentPreviewProps> = ({ attachment
   return (
     <>
       {isImage ? (
-        <div className="relative rounded-lg overflow-hidden my-1 group max-w-[280px] bg-slate-900/10 dark:bg-black/20">
+        <div className="relative w-fit max-w-[280px] rounded-lg overflow-hidden my-1 bg-slate-900/10 dark:bg-black/20">
           <img
             src={resolvedUrl}
             alt={attachment.name}
-            className="w-full h-44 object-cover cursor-pointer transition-transform duration-300 group-hover:scale-105"
+            className="block max-h-80 max-w-full object-contain cursor-pointer"
             onClick={(e) => {
               e.stopPropagation();
               setIsPreviewOpen(true);
             }}
             referrerPolicy="no-referrer"
           />
-          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsPreviewOpen(true);
-              }}
-              className="p-1.5 rounded-full bg-white/90 text-slate-800 hover:bg-white shadow transition-transform hover:scale-110 cursor-pointer"
-              title="Preview image"
-            >
-              <Eye className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent p-2 text-white text-[11px] truncate">
-            {attachment.name}
-          </div>
         </div>
       ) : (
         <div

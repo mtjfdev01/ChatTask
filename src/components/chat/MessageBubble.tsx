@@ -24,7 +24,7 @@ import {
 import { ForwardMessageModal } from './ForwardMessageModal';
 import { EmojiPicker } from './EmojiPicker';
 
-const MESSAGE_MENU_WIDTH = 240;
+const MESSAGE_MENU_WIDTH = 220;
 const MESSAGE_MENU_EST_HEIGHT = 320;
 
 interface MessageBubbleProps {
@@ -75,15 +75,24 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     if (!btn || typeof window === 'undefined') return;
 
     const rect = btn.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const spaceAbove = rect.top;
     const sideMargin = 8;
     const width = Math.min(MESSAGE_MENU_WIDTH, Math.max(0, window.innerWidth - sideMargin * 2));
+    const scrollArea = bubbleRef.current?.closest('.chat-message-scroll-area');
+    const scrollAreaRect = scrollArea?.getBoundingClientRect();
+    const topBoundary = Math.max(sideMargin, scrollAreaRect?.top ?? 0) + sideMargin;
+    const bottomBoundary = Math.min(
+      window.innerHeight - sideMargin,
+      scrollAreaRect?.bottom ?? window.innerHeight
+    ) - sideMargin;
+    const anchorTop = Math.min(Math.max(rect.top, topBoundary), bottomBoundary);
+    const anchorBottom = Math.min(Math.max(rect.bottom, topBoundary), bottomBoundary);
+    const spaceBelow = Math.max(0, bottomBoundary - anchorBottom - 6);
+    const spaceAbove = Math.max(0, anchorTop - topBoundary - 6);
     const openUp = spaceBelow < MESSAGE_MENU_EST_HEIGHT + 12 && spaceAbove > spaceBelow;
-    const maxHeight = Math.max(0, (openUp ? spaceAbove : spaceBelow) - 14);
+    const maxHeight = openUp ? spaceAbove : spaceBelow;
 
-    // Keep menu right-aligned to the three-dots control
-    const maxLeft = Math.max(sideMargin, window.innerWidth - width - sideMargin);
+    // Keep extra clearance from the viewport's right edge.
+    const maxLeft = Math.max(sideMargin, window.innerWidth - width - sideMargin - 24);
     const left = Math.max(sideMargin, Math.min(rect.right - width, maxLeft));
 
     if (openUp) {
@@ -92,7 +101,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         left,
         width,
         maxHeight,
-        bottom: window.innerHeight - rect.top + 6,
+        bottom: window.innerHeight - anchorTop + 6,
       });
     } else {
       setMenuPlacement({
@@ -100,7 +109,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         left,
         width,
         maxHeight,
-        top: rect.bottom + 6,
+        top: anchorBottom + 6,
       });
     }
   }, []);
@@ -110,6 +119,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isLongPressActiveRef = useRef<boolean>(false);
 
   const isOwn = message.senderId === currentUser.id;
+  const isGeneratedAttachmentCaption = Boolean(
+    message.attachment &&
+      (message.text === `Attached photo: ${message.attachment.name}` ||
+        message.text === `Attached document: ${message.attachment.name}`)
+  );
   const isSystem = message.senderId === 'system' && message.type === 'system';
   const isTaskCard = message.type === 'task_card';
   const isDeletedForEveryone = Boolean(message.deletedForEveryone || message.isDeleted);
@@ -387,11 +401,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         {!isOwn && (
           <div
             title={sender?.name}
-            className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0 mb-1 ${
+            className={`w-7 h-7 rounded-full overflow-hidden flex items-center justify-center text-[10px] font-bold text-white shrink-0 mb-1 ${
               sender ? sender.avatarBg : 'bg-slate-500'
             }`}
           >
-            {sender ? sender.avatar : '??'}
+            {sender?.avatarUrl ? (
+              <img
+                src={sender.avatarUrl}
+                alt={sender.name}
+                className="h-full w-full object-cover object-center"
+              />
+            ) : (
+              sender ? sender.avatar : '??'
+            )}
           </div>
         )}
 
@@ -416,7 +438,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
             }`}
           >
             {/* Three-dot trigger — always pinned to the top-right of the bubble */}
-            <div className="pointer-events-none absolute top-0 right-0 z-10">
+            <div className="pointer-events-none absolute top-0 -right-4 z-10">
               <button
                 ref={dotsBtnRef}
                 type="button"
@@ -531,7 +553,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     </div>
                   </div>
                 ) : (
-                  message.text && (
+                  message.text && !isGeneratedAttachmentCaption && (
                     isUnavailableLegacyMessage ? (
                       <div className="p-2.5 my-1 rounded-lg bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs">
                         This message was encrypted before encryption was disabled and cannot be displayed.
@@ -683,7 +705,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               overflowY: 'auto',
               top: menuPlacement.openUp ? undefined : menuPlacement.top,
               bottom: menuPlacement.openUp ? menuPlacement.bottom : undefined,
-              zIndex: 9999,
+              zIndex: 50,
             }}
             className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 animate-in fade-in zoom-in-95 duration-150"
           >

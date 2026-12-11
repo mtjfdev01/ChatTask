@@ -29,36 +29,40 @@ import {
   ShieldAlert,
   Camera,
   Trash2,
+  X,
 } from 'lucide-react';
 
-// ADDED: Compress & resize uploaded profile image to a crisp 256x256 JPEG data URL
-function resizeAvatarToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const size = 256;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        const minDim = Math.min(img.width, img.height);
-        const sx = (img.width - minDim) / 2;
-        const sy = (img.height - minDim) / 2;
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
-      };
-      img.onerror = () => reject(new Error('Could not read image file.'));
-      img.src = String(reader.result);
-    };
-    reader.onerror = () => reject(new Error('Could not read image file.'));
-    reader.readAsDataURL(file);
-  });
+const AVATAR_CROP_SIZE = 256;
+
+interface AvatarCrop {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+interface AvatarCropDrag {
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  startX: number;
+  startY: number;
+  overflowX: number;
+  overflowY: number;
+}
+
+function cropAvatarToDataUrl(image: HTMLImageElement, crop: AvatarCrop): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = AVATAR_CROP_SIZE;
+  canvas.height = AVATAR_CROP_SIZE;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not process profile picture.');
+
+  const scale = AVATAR_CROP_SIZE / Math.min(image.naturalWidth, image.naturalHeight) * crop.zoom;
+  const sourceSize = AVATAR_CROP_SIZE / scale;
+  const sx = (image.naturalWidth - sourceSize) * crop.x / 100;
+  const sy = (image.naturalHeight - sourceSize) * crop.y / 100;
+  ctx.drawImage(image, sx, sy, sourceSize, sourceSize, 0, 0, AVATAR_CROP_SIZE, AVATAR_CROP_SIZE);
+  return canvas.toDataURL('image/jpeg', 0.85);
 }
 
 export const ProfileView: React.FC = () => {
@@ -85,8 +89,33 @@ export const ProfileView: React.FC = () => {
   const [isLoadingDirectReports, setIsLoadingDirectReports] = useState(false);
   const [directReportsError, setDirectReportsError] = useState<string | null>(null);
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
+  const [avatarCropSource, setAvatarCropSource] = useState<string | null>(null);
+  const [avatarCropImageSize, setAvatarCropImageSize] = useState<{ width: number; height: number } | null>(null);
+  const [avatarCrop, setAvatarCrop] = useState<AvatarCrop>({ x: 50, y: 50, zoom: 1 });
+  const [isDraggingCrop, setIsDraggingCrop] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const avatarCropImageRef = useRef<HTMLImageElement>(null);
+  const avatarCropDragRef = useRef<AvatarCropDrag | null>(null);
   const pushSupported = supportsPushNotifications();
+  const cropScale = avatarCropImageSize
+    ? AVATAR_CROP_SIZE / Math.min(avatarCropImageSize.width, avatarCropImageSize.height) * avatarCrop.zoom
+    : 1;
+  const cropImageWidth = avatarCropImageSize ? avatarCropImageSize.width * cropScale : AVATAR_CROP_SIZE;
+  const cropImageHeight = avatarCropImageSize ? avatarCropImageSize.height * cropScale : AVATAR_CROP_SIZE;
+
+  useEffect(() => {
+    if (!avatarCropSource) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isUpdatingAvatar) {
+        setAvatarCropSource(null);
+        setAvatarCropImageSize(null);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [avatarCropSource, isUpdatingAvatar]);
 
   useEffect(() => {
     if (!isDirectReportsOpen) return;
@@ -128,6 +157,83 @@ export const ProfileView: React.FC = () => {
     } finally {
       setIsLoggingOut(false);
     }
+  };
+
+  const handleAvatarFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      addToast('Please select a valid image file.', 'warning');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        addToast('Could not read image file.', 'error');
+        return;
+      }
+      setAvatarCropSource(reader.result);
+      setAvatarCropImageSize(null);
+      setAvatarCrop({ x: 50, y: 50, zoom: 1 });
+    };
+    reader.onerror = () => addToast('Could not read image file.', 'error');
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveAvatarCrop = async () => {
+    const image = avatarCropImageRef.current;
+    if (!image || !avatarCropImageSize || isUpdatingAvatar) return;
+
+    try {
+      setIsUpdatingAvatar(true);
+      const saved = await updateProfileAvatar(cropAvatarToDataUrl(image, avatarCrop));
+      if (saved) {
+        setAvatarCropSource(null);
+        setAvatarCropImageSize(null);
+      }
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : 'Could not process profile picture.', 'error');
+    } finally {
+      setIsUpdatingAvatar(false);
+    }
+  };
+
+  const handleCropPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!avatarCropImageSize || event.button !== 0) return;
+    const frameSize = event.currentTarget.clientWidth;
+    const scale = frameSize / Math.min(avatarCropImageSize.width, avatarCropImageSize.height) * avatarCrop.zoom;
+    avatarCropDragRef.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startX: avatarCrop.x,
+      startY: avatarCrop.y,
+      overflowX: Math.max(0, avatarCropImageSize.width * scale - frameSize),
+      overflowY: Math.max(0, avatarCropImageSize.height * scale - frameSize),
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsDraggingCrop(true);
+  };
+
+  const handleCropPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = avatarCropDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    const x = drag.overflowX > 0
+      ? Math.min(100, Math.max(0, drag.startX - (event.clientX - drag.startClientX) / drag.overflowX * 100))
+      : drag.startX;
+    const y = drag.overflowY > 0
+      ? Math.min(100, Math.max(0, drag.startY - (event.clientY - drag.startClientY) / drag.overflowY * 100))
+      : drag.startY;
+    setAvatarCrop((crop) => ({ ...crop, x, y }));
+  };
+
+  const handleCropPointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (avatarCropDragRef.current?.pointerId !== event.pointerId) return;
+    avatarCropDragRef.current = null;
+    setIsDraggingCrop(false);
   };
 
   const handleOpenDirectReports = async () => {
@@ -185,7 +291,7 @@ export const ProfileView: React.FC = () => {
         <div className="max-w-2xl mx-auto">
           <div className="flex items-center gap-4">
             {/* ADDED: Profile picture with upload & remove controls */}
-            <div className="relative shrink-0 group">
+            <div className="flex shrink-0 flex-col items-center gap-1.5">
               <div
                 className={`w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center text-white text-2xl font-bold shadow-md ${currentUser.avatarBg}`}
               >
@@ -204,47 +310,32 @@ export const ProfileView: React.FC = () => {
                 type="file"
                 accept="image/*"
                 className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file) return;
-                  if (!file.type.startsWith('image/')) {
-                    addToast('Please select a valid image file.', 'warning');
-                    return;
-                  }
-                  try {
-                    setIsUpdatingAvatar(true);
-                    const compressed = await resizeAvatarToDataUrl(file);
-                    await updateProfileAvatar(compressed);
-                  } catch (err: any) {
-                    addToast(err?.message || 'Could not process profile picture.', 'error');
-                  } finally {
-                    setIsUpdatingAvatar(false);
-                  }
-                }}
+                onChange={handleAvatarFileSelect}
               />
-              <button
-                type="button"
-                disabled={isUpdatingAvatar}
-                onClick={() => avatarInputRef.current?.click()}
-                className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-md flex items-center justify-center border-2 border-white dark:border-slate-900 transition-transform active:scale-95 disabled:opacity-50 cursor-pointer"
-                title="Change profile picture"
-                aria-label="Change profile picture"
-              >
-                <Camera className="w-3.5 h-3.5" />
-              </button>
-              {currentUser.avatarUrl && (
+              <div className="flex items-center justify-center gap-1">
                 <button
                   type="button"
                   disabled={isUpdatingAvatar}
-                  onClick={() => void updateProfileAvatar(null)}
-                  className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-rose-600 hover:bg-rose-700 text-white shadow flex items-center justify-center border-2 border-white dark:border-slate-900 opacity-0 group-hover:opacity-100 transition-opacity disabled:opacity-50 cursor-pointer"
-                  title="Remove profile picture"
-                  aria-label="Remove profile picture"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-emerald-700 transition-colors hover:bg-emerald-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-300 dark:hover:bg-emerald-950/50"
+                  title="Change profile picture"
+                  aria-label="Change profile picture"
                 >
-                  <Trash2 className="w-3 h-3" />
+                  <Camera className="h-3 w-3" />
                 </button>
-              )}
+                {currentUser.avatarUrl && (
+                  <button
+                    type="button"
+                    disabled={isUpdatingAvatar}
+                    onClick={() => void updateProfileAvatar(null)}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-600 transition-colors hover:bg-rose-50 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-950/40"
+                    title="Remove profile picture"
+                    aria-label="Remove profile picture"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="min-w-0 flex-1">
@@ -537,6 +628,116 @@ export const ProfileView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {avatarCropSource && (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="avatar-crop-title"
+            className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+              <div>
+                <h2 id="avatar-crop-title" className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  Adjust profile photo
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Drag the photo to reposition it, then adjust zoom.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAvatarCropSource(null);
+                  setAvatarCropImageSize(null);
+                }}
+                disabled={isUpdatingAvatar}
+                aria-label="Cancel profile photo crop"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </header>
+
+            <div className="space-y-5 p-3">
+              <div
+                role="img"
+                aria-label="Profile photo crop preview. Drag to reposition."
+                className={`mx-auto h-64 w-64 max-w-full touch-none select-none overflow-hidden rounded-full bg-slate-100 ring-4 ring-white shadow-md dark:bg-slate-800 dark:ring-slate-700 ${
+                  isDraggingCrop ? 'cursor-grabbing' : 'cursor-grab'
+                }`}
+                onPointerDown={handleCropPointerDown}
+                onPointerMove={handleCropPointerMove}
+                onPointerUp={handleCropPointerEnd}
+                onPointerCancel={handleCropPointerEnd}
+                onLostPointerCapture={handleCropPointerEnd}
+              >
+                <div className="relative h-full w-full">
+                  <img
+                    ref={avatarCropImageRef}
+                    src={avatarCropSource}
+                    alt="Profile photo crop preview"
+                    draggable={false}
+                    onLoad={(event) => {
+                      const { naturalWidth, naturalHeight } = event.currentTarget;
+                      setAvatarCropImageSize({ width: naturalWidth, height: naturalHeight });
+                    }}
+                    onError={() => {
+                      setAvatarCropSource(null);
+                      addToast('Could not load image file.', 'error');
+                    }}
+                    className={avatarCropImageSize
+                      ? 'pointer-events-none absolute max-w-none select-none'
+                      : 'h-full w-full object-cover object-center'}
+                    style={avatarCropImageSize ? {
+                        width: `${cropImageWidth}px`,
+                        height: `${cropImageHeight}px`,
+                        left: `${(AVATAR_CROP_SIZE - cropImageWidth) * avatarCrop.x / 100}px`,
+                        top: `${(AVATAR_CROP_SIZE - cropImageHeight) * avatarCrop.y / 100}px`,
+                      } : undefined}
+                  />
+                </div>
+              </div>
+
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Zoom
+                <input
+                  type="range"
+                  min="1"
+                  max="3"
+                  step="0.01"
+                  value={avatarCrop.zoom}
+                  onChange={(event) => setAvatarCrop((crop) => ({ ...crop, zoom: Number(event.target.value) }))}
+                  className="mt-2 block w-full accent-indigo-600"
+                />
+              </label>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAvatarCropSource(null);
+                    setAvatarCropImageSize(null);
+                  }}
+                  disabled={isUpdatingAvatar}
+                  className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveAvatarCrop}
+                  disabled={!avatarCropImageSize || isUpdatingAvatar}
+                  className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  {isUpdatingAvatar ? 'Saving...' : 'Save photo'}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
 
       {isDirectReportsOpen && (
         <div

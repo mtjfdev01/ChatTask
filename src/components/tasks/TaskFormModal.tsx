@@ -1457,7 +1457,7 @@ export const TaskFormModal: React.FC = () => {
     formatDepartment(currentDepartment);
 
   return (
-    <div className="add-task-modal-backdrop" onClick={closeCreateTaskModal}>
+    <div className="add-task-modal-backdrop">
       <div
         className="add-task-card add-task-card--popup"
         onClick={(e) => e.stopPropagation()}

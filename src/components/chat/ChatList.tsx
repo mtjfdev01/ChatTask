@@ -332,7 +332,7 @@ export const ChatList: React.FC = () => {
                         <img
                           src={otherUser.avatarUrl}
                           alt={otherUser.name}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-cover object-center"
                         />
                       ) : (
                         chatAvatar
