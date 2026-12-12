@@ -460,7 +460,7 @@ function computeNotificationsFingerprint(notifs: AppNotification[]): string {
 }
 
 class DmsApiService {
-  private token: string | null = null;
+  private authenticated = false;
   public currentEmail: string | null = null;
   private currentUserId: string = '';
   private activeChatId: string | null = null;
@@ -496,7 +496,8 @@ class DmsApiService {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      this.token = localStorage.getItem('dms_token');
+      this.authenticated = localStorage.getItem('dmstask_is_authenticated') === 'true';
+      localStorage.removeItem('dms_token');
       this.currentEmail = localStorage.getItem('dms_user_email');
       this.currentUserId = localStorage.getItem('dmstask_persisted_user_id') || '';
 
@@ -526,28 +527,26 @@ class DmsApiService {
     }
   }
 
-  public getToken(): string | null {
-    return this.token;
-  }
-
   public isLoggedIn(): boolean {
-    return Boolean(this.token);
+    return this.authenticated;
   }
 
-  public setToken(token: string | null, email?: string) {
-    this.token = token;
+  private setAuthenticated(authenticated: boolean, email?: string) {
+    const wasAuthenticated = this.authenticated;
+    this.authenticated = authenticated;
     if (typeof window !== 'undefined') {
-      if (token) {
-        localStorage.setItem('dms_token', token);
-      } else {
-        localStorage.removeItem('dms_token');
-      }
+      localStorage.removeItem('dms_token');
       if (email) {
         this.currentEmail = email;
         localStorage.setItem('dms_user_email', email);
-      } else if (token === null) {
+      } else if (!authenticated) {
         this.currentEmail = null;
         localStorage.removeItem('dms_user_email');
+      }
+      if (authenticated) {
+        localStorage.setItem('dmstask_is_authenticated', 'true');
+      } else {
+        localStorage.removeItem('dmstask_is_authenticated');
       }
     }
     // Invalidate cached hashes to ensure fresh state upon login
@@ -556,9 +555,28 @@ class DmsApiService {
     this.lastConversationsHash = '';
     this.lastMessagesHash = '';
     this.lastNotificationsHash = '';
-    if (token) {
+    if (authenticated && !wasAuthenticated) {
       this.triggerSync('all').catch(() => {});
     }
+  }
+
+  public async establishShellHandoffSession(token: string): Promise<void> {
+    const response = await fetch(`${getDmsBaseUrl()}/chat/session/handoff`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ token }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.user?.id) {
+      throw new Error(data?.message || 'Could not establish the signed-in session.');
+    }
+
+    await this.ensureAuthenticated();
+    this.currentUserId = String(data.user.id);
+    this.setAuthenticated(true, data.user.email);
+    localStorage.setItem('dmstask_persisted_user_id', this.currentUserId);
+    localStorage.setItem('dmstask_persisted_user', JSON.stringify(data.user));
   }
 
   /**
@@ -649,7 +667,7 @@ class DmsApiService {
     return {
       isLiveSyncing: this.isLiveSyncActive,
       lastSyncTime: this.lastSyncTimestamp,
-      isConnected: Boolean(this.token),
+      isConnected: this.authenticated,
     };
   }
 
@@ -671,11 +689,7 @@ class DmsApiService {
     scope: 'all' | 'messages' | 'tasks' | 'users' | 'tasks_and_users' | 'conversations' | 'notifications' = 'all'
   ): Promise<DmsSyncPayload | null> {
     if (this.isSyncing) return null;
-    if (!this.token) {
-      const stored = typeof window !== 'undefined' ? localStorage.getItem('dms_token') : null;
-      if (!stored) return null;
-      this.token = stored;
-    }
+    if (!this.authenticated) return null;
 
     this.isSyncing = true;
     try {
@@ -851,17 +865,12 @@ class DmsApiService {
    */
   async logout(): Promise<void> {
     try {
-      if (this.token) {
-        await fetch(`${getDmsBaseUrl()}/auth/logout`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.token}`,
-          },
-        }).catch(() => {});
-      }
+      await fetch(`${getDmsBaseUrl()}/chat/session/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      });
     } finally {
-      this.setToken(null, undefined);
+      this.setAuthenticated(false);
       if (typeof window !== 'undefined') {
         localStorage.removeItem('dms_token');
         localStorage.removeItem('dms_user_email');
@@ -875,15 +884,15 @@ class DmsApiService {
   /**
    * Login to DMS with credentials
    */
-  async login(email: string, password?: string): Promise<{ token: string; user: any }> {
+  async login(email: string, password?: string, rememberMe = true): Promise<{ user: any }> {
     if (!password) {
       throw new Error('Password is required');
     }
-    const response = await fetch(`${getDmsBaseUrl()}/auth/login`, {
+    const response = await fetch(`${getDmsBaseUrl()}/chat/session/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      body: JSON.stringify({ email: email.trim().toLowerCase(), password, rememberMe }),
     });
 
     if (!response.ok) {
@@ -898,44 +907,47 @@ class DmsApiService {
         ? `${user.first_name} ${user.last_name || ''}`.trim()
         : (user.email ? user.email.split('@')[0] : 'User');
     }
+    if (!user.id) {
+      throw new Error('The server did not return a valid user for this session.');
+    }
+
+    await this.ensureAuthenticated();
     this.currentUserId = String(user.id || '');
-    this.setToken(data.token, email);
+    this.setAuthenticated(true, email);
     if (typeof window !== 'undefined' && user.id) {
       localStorage.setItem('dmstask_persisted_user_id', String(user.id));
       localStorage.setItem('dmstask_persisted_user', JSON.stringify(user));
     }
-    return { token: data.token, user };
+    return { user };
   }
 
   /**
    * Ensure the API client is authenticated with valid session token.
    */
-  async ensureAuthenticated(): Promise<string> {
-    if (this.token) {
-      return this.token;
+  async ensureAuthenticated(): Promise<void> {
+    const response = await fetch(`${getDmsBaseUrl()}/chat/session/me`, {
+      headers: { Accept: 'application/json' },
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      this.setAuthenticated(false);
+      throw new Error('Authentication required. Please sign in.');
     }
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('dms_token');
-      if (stored) {
-        this.token = stored;
-        return stored;
-      }
-    }
-    throw new Error('Authentication required. Please sign in.');
+    const data = await response.json();
+    this.currentUserId = String(data?.user?.id || this.currentUserId);
+    this.setAuthenticated(true, data?.user?.email || this.currentEmail || undefined);
   }
 
   /**
-   * Authorized request helper
+   * Authenticated request helper. The JWT stays in the backend's HttpOnly cookie.
    */
   public async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-    let token = this.getToken();
-    if (!token) {
-      token = await this.ensureAuthenticated();
+    if (!this.authenticated) {
+      await this.ensureAuthenticated();
     }
 
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
       ...(options.headers as any),
     };
 
@@ -943,8 +955,7 @@ class DmsApiService {
       headers['Content-Type'] = 'application/json';
     }
 
-    // Route task operations through the chat module (/chat/tasks/...) so that Bearer token
-    // authentication works natively via ChatJwtGuard without requiring modifications to core ERP auth.
+    // Route task operations through the chat module; it accepts the ERP session cookie.
     let targetEndpoint = endpoint;
     if (endpoint.startsWith('/tasks')) {
       targetEndpoint = `/chat${endpoint}`;
@@ -961,6 +972,7 @@ class DmsApiService {
 
     // Handle session expiration
     if (response.status === 401) {
+      this.setAuthenticated(false);
       this.logout().catch(() => {});
       throw new Error('Session expired. Please sign in again.');
     }

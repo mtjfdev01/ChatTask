@@ -24,7 +24,7 @@ export const LoginView: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [rememberMe, setRememberMe] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -62,7 +62,7 @@ export const LoginView: React.FC = () => {
 
     try {
       setIsSubmitting(true);
-      await login(trimmedEmail, password);
+      await login(trimmedEmail, password, rememberMe);
     } catch (err: any) {
       setErrorMessage(
         err?.message || 'Authentication failed. Please verify your email and password.'

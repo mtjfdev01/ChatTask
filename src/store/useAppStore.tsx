@@ -337,7 +337,7 @@ interface AppStoreContextType {
 
   // Authentication & Session
   isAuthenticated: boolean;
-  login: (email: string, password?: string) => Promise<boolean>;
+  login: (email: string, password?: string, rememberMe?: boolean) => Promise<boolean>;
   logout: () => Promise<void>;
 }
 
@@ -405,8 +405,8 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const hasBootCache = useMemo(() => {
     if (typeof window === 'undefined') return false;
     try {
-      const token = localStorage.getItem('dms_token');
-      if (!token) return false;
+      const authenticated = localStorage.getItem('dmstask_is_authenticated') === 'true';
+      if (!authenticated) return false;
       const cachedChats = localStorage.getItem('dmstask_persisted_chats');
       const cachedMsgs = localStorage.getItem(MESSAGE_CACHE_KEY);
       return (
@@ -429,7 +429,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   // Authentication & session state — stay logged in until manual logout
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
-      return Boolean(localStorage.getItem('dms_token'));
+      return localStorage.getItem('dmstask_is_authenticated') === 'true';
     }
     return false;
   });
@@ -977,9 +977,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       try {
         const res = await dmsApi.updateProfileAvatar(avatarUrl, userId);
-        const nextUrl = res?.avatarUrl || undefined;
+        const updatedUserId = String(res?.userId || userId);
+        const nextUrl = res?.avatarUrl ?? undefined;
         setUsers((prev) =>
-          prev.map((u) => (String(u.id) === userId ? { ...u, avatarUrl: nextUrl } : u))
+          prev.map((u) => (String(u.id) === updatedUserId ? { ...u, avatarUrl: nextUrl } : u))
         );
         addToast(nextUrl ? 'Profile picture updated.' : 'Profile picture removed.', 'success');
         return true;
@@ -1137,8 +1138,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setIsLoadingDms(true);
 
       // Check if user has an active session token
-      const currentToken = dmsApi.getToken();
-      if (!currentToken) {
+      if (!dmsApi.isLoggedIn()) {
         if (requestId === dmsRefreshRequestIdRef.current) {
           setIsDmsConnected(false);
           setIsAuthenticated(false);
@@ -1301,8 +1301,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
    */
   const softSyncDmsData = useCallback(async () => {
     const syncUserId = currentUserId;
-    const currentToken = dmsApi.getToken();
-    if (!currentToken || !syncUserId) return;
+    if (!dmsApi.isLoggedIn() || !syncUserId) return;
 
     try {
       await dmsApi.ensureAuthenticated();
@@ -1399,7 +1398,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         }
       }
 
-      if (hasCachedUi && Boolean(dmsApi.getToken())) {
+      if (hasCachedUi && dmsApi.isLoggedIn()) {
         setIsLoadingDms(false);
         setIsInitialSyncDone(true);
         setIsDmsConnected(true);
@@ -1645,7 +1644,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   useEffect(() => {
     if (!isAuthenticated || !currentUserId) return;
 
-    chatSocket.connect(dmsApi.getToken() || undefined, currentUserId);
+    chatSocket.connect(currentUserId);
 
     if (activeChatIdRef.current) {
       chatSocket.joinConversation(activeChatIdRef.current);
@@ -2321,10 +2320,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   // Explicit Login action
   const login = useCallback(
-    async (email: string, password?: string): Promise<boolean> => {
+    async (email: string, password?: string, rememberMe = true): Promise<boolean> => {
       try {
         setIsLoadingDms(true);
-        const { token, user: loggedUser } = await dmsApi.login(email, password);
+        const { user: loggedUser } = await dmsApi.login(email, password, rememberMe);
         setIsAuthenticated(true);
         setActiveChatId(null);
         const uid = String(loggedUser.id || '5');

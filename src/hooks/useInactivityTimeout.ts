@@ -12,7 +12,7 @@ interface InactivityTimeoutOptions {
 
 /**
  * Session stays alive until the user explicitly signs out.
- * Only syncs logout across tabs when `dms_token` is cleared manually.
+ * Only syncs logout across tabs when the authenticated-session marker is cleared.
  */
 export function useInactivityTimeout({
   isAuthenticated,
@@ -40,7 +40,7 @@ export function useInactivityTimeout({
 
     const onStorage = (e: StorageEvent) => {
       // Manual logout in another tab only
-      if (e.key === 'dms_token' && !e.newValue) {
+      if (e.key === 'dmstask_is_authenticated' && !e.newValue) {
         triggerTimeout();
       }
     };

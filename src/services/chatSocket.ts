@@ -27,10 +27,9 @@ class ChatSocketService {
     return baseUrl;
   }
 
-  public connect(token?: string, userId?: string): void {
+  public connect(userId?: string): void {
     if (typeof window === 'undefined') return;
 
-    const authToken = token || localStorage.getItem('dms_token') || '';
     const uid = userId || localStorage.getItem('dmstask_persisted_user_id') || '';
     this.currentUserId = uid;
     this.isExplicitlyDisconnected = false;
@@ -44,7 +43,7 @@ class ChatSocketService {
     }
 
     if (this.socket && !this.socket.connected) {
-      this.socket.auth = { token: authToken, userId: uid };
+      this.socket.auth = { userId: uid };
       this.socket.connect();
       return;
     }
@@ -56,10 +55,7 @@ class ChatSocketService {
       const baseUrl = this.getSocketUrl().replace(/\/$/, '');
       this.socket = io(`${baseUrl}/ws_chat`, {
         transports: ['websocket', 'polling'],
-        auth: {
-          token: authToken,
-          userId: uid,
-        },
+        auth: { userId: uid },
         withCredentials: true,
         reconnection: true,
         reconnectionAttempts: Infinity,
