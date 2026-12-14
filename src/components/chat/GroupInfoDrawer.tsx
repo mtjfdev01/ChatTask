@@ -116,8 +116,16 @@ export const GroupInfoDrawer: React.FC = () => {
 
   const isDirect = activeChat.type === 'direct';
   const directContact = isDirect
-    ? getUserById(activeChat.participantIds.find((id) => id !== currentUser.id) || '')
+    ? getUserById(
+        activeChat.participantIds.find(
+          (id) => String(id) !== String(currentUser.id)
+        ) || ''
+      )
     : undefined;
+  const heroName = isDirect && directContact ? directContact.name : activeChat.name;
+  const heroAvatarBg = isDirect
+    ? directContact?.avatarBg || activeChat.avatarBg || 'bg-slate-600'
+    : activeChat.avatarBg || 'bg-slate-600';
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/40 backdrop-blur-xs flex justify-end animate-in fade-in duration-150">
@@ -139,7 +147,7 @@ export const GroupInfoDrawer: React.FC = () => {
         <div className="p-6 text-center border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/40">
           <div
             className={`w-16 h-16 rounded-2xl mx-auto flex items-center justify-center overflow-hidden text-white text-xl font-bold shadow-md mb-3 ${
-              activeChat.avatarBg || 'bg-slate-600'
+              heroAvatarBg
             }`}
           >
             {isDirect && directContact?.avatarUrl ? (
@@ -149,11 +157,13 @@ export const GroupInfoDrawer: React.FC = () => {
                 className="h-full w-full object-cover object-center"
               />
             ) : (
-              isDirect ? directContact?.avatar : activeChat.name[0]
+              isDirect
+                ? directContact?.avatar || activeChat.avatar || heroName[0]
+                : activeChat.name[0]
             )}
           </div>
           <h4 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            {activeChat.name}
+            {heroName}
           </h4>
         </div>
 
