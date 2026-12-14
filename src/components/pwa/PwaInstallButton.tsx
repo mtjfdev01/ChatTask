@@ -6,6 +6,27 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+type InstallPromptListener = (event: BeforeInstallPromptEvent | null) => void;
+type InstalledListener = () => void;
+
+let pendingInstallPrompt: BeforeInstallPromptEvent | null = null;
+let appInstalled = false;
+const installPromptListeners = new Set<InstallPromptListener>();
+const installedListeners = new Set<InstalledListener>();
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    pendingInstallPrompt = event as BeforeInstallPromptEvent;
+    installPromptListeners.forEach((listener) => listener(pendingInstallPrompt));
+  });
+  window.addEventListener('appinstalled', () => {
+    appInstalled = true;
+    pendingInstallPrompt = null;
+    installedListeners.forEach((listener) => listener());
+  });
+}
+
 const getInstallInstructions = (): string[] => {
   const userAgent = navigator.userAgent.toLowerCase();
 
@@ -46,46 +67,47 @@ export const PwaInstallButton: React.FC = () => {
 
   useEffect(() => {
     const standaloneQuery = window.matchMedia('(display-mode: standalone)');
-    const updateInstalledState = () => {
-      const isStandalone =
-        standaloneQuery.matches ||
-        (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
-      setIsInstalled(isStandalone);
-    };
-
-    const handleBeforeInstall = (event: Event) => {
-      event.preventDefault();
-      setDeferredPrompt(event as BeforeInstallPromptEvent);
+    const handleInstallPrompt = (event: BeforeInstallPromptEvent | null) => {
+      setDeferredPrompt(event);
     };
     const handleInstalled = () => {
       setIsInstalled(true);
       setDeferredPrompt(null);
     };
+    const updateInstalledState = () => {
+      const isStandalone =
+        standaloneQuery.matches ||
+        (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+      setIsInstalled(isStandalone || appInstalled);
+    };
 
+    installPromptListeners.add(handleInstallPrompt);
+    installedListeners.add(handleInstalled);
     updateInstalledState();
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', handleInstalled);
+    handleInstallPrompt(pendingInstallPrompt);
     standaloneQuery.addEventListener('change', updateInstalledState);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-      window.removeEventListener('appinstalled', handleInstalled);
+      installPromptListeners.delete(handleInstallPrompt);
+      installedListeners.delete(handleInstalled);
       standaloneQuery.removeEventListener('change', updateInstalledState);
     };
   }, []);
 
   const handleInstall = async () => {
-    if (!deferredPrompt) {
+    const prompt = deferredPrompt || pendingInstallPrompt;
+    if (!prompt) {
       setShowInstructions(true);
       return;
     }
 
     try {
-      const prompt = deferredPrompt;
+      pendingInstallPrompt = null;
+      setDeferredPrompt(null);
       await prompt.prompt();
       const choice = await prompt.userChoice;
-      setDeferredPrompt(null);
       if (choice.outcome === 'accepted') {
+        appInstalled = true;
         setIsInstalled(true);
       }
     } catch (error) {
