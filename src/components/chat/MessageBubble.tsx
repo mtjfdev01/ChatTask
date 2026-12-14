@@ -79,9 +79,19 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
     const rect = btn.getBoundingClientRect();
     const sideMargin = 8;
-    const width = Math.min(MESSAGE_MENU_WIDTH, Math.max(0, window.innerWidth - sideMargin * 2));
-    const topBoundary = sideMargin;
-    const bottomBoundary = window.innerHeight - sideMargin;
+    const viewportRight = window.innerWidth - sideMargin;
+    const viewportBottom = window.innerHeight - sideMargin;
+    const chatAreaRect = document
+      .querySelector<HTMLElement>('[data-chat-message-area]')
+      ?.getBoundingClientRect();
+    const leftBoundary = Math.max(sideMargin, (chatAreaRect?.left ?? 0) + sideMargin);
+    const rightBoundary = Math.min(viewportRight, (chatAreaRect?.right ?? window.innerWidth) - sideMargin);
+    const width = Math.min(MESSAGE_MENU_WIDTH, Math.max(0, rightBoundary - leftBoundary));
+    const topBoundary = Math.max(sideMargin, (chatAreaRect?.top ?? 0) + sideMargin);
+    const bottomBoundary = Math.max(
+      topBoundary,
+      Math.min(viewportBottom, (chatAreaRect?.bottom ?? window.innerHeight) - sideMargin),
+    );
     const anchorTop = Math.min(Math.max(rect.top, topBoundary), bottomBoundary);
     const anchorBottom = Math.min(Math.max(rect.bottom, topBoundary), bottomBoundary);
     const spaceBelow = Math.max(0, bottomBoundary - anchorBottom - 6);
@@ -95,8 +105,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       : Math.min(anchorBottom + 6, bottomBoundary - maxHeight);
 
     // Keep extra clearance from the viewport's right edge.
-    const maxLeft = Math.max(sideMargin, window.innerWidth - width - sideMargin - 24);
-    const left = Math.max(sideMargin, Math.min(rect.right - width, maxLeft));
+    const maxLeft = Math.max(leftBoundary, rightBoundary - width);
+    const left = Math.max(leftBoundary, Math.min(rect.right - width, maxLeft));
 
     setMenuPlacement({ openUp, left, width, maxHeight, top });
   }, []);
@@ -395,6 +405,63 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     });
   };
 
+  const timestampTicks = isOwn
+    ? (() => {
+        const isGroupChat = activeChat?.type === 'group';
+        const otherParticipants = (activeChat?.participantIds || [])
+          .map(String)
+          .filter((uid) => uid !== String(message.senderId));
+
+        let isRead: boolean;
+        let isDelivered: boolean;
+        let tickTitle: string;
+
+        if (isGroupChat && otherParticipants.length > 0) {
+          const readCount = otherParticipants.filter((uid) => Boolean(message.readBy?.[uid])).length;
+          const deliveredCount = otherParticipants.filter(
+            (uid) => Boolean(message.deliveredTo?.[uid]) || Boolean(message.readBy?.[uid])
+          ).length;
+          isRead = message.status === 'read' || readCount === otherParticipants.length;
+          isDelivered = isRead || message.status === 'delivered' || deliveredCount === otherParticipants.length;
+          tickTitle = isRead
+            ? `Read by all (${readCount}/${otherParticipants.length})`
+            : isDelivered
+            ? `Delivered to all (${readCount}/${otherParticipants.length} read)`
+            : `Sent (${deliveredCount}/${otherParticipants.length} delivered)`;
+        } else {
+          isRead =
+            message.status === 'read' ||
+            Boolean(
+              message.readBy &&
+              Object.keys(message.readBy).some((uid) => String(uid) !== String(message.senderId))
+            );
+          isDelivered =
+            isRead ||
+            message.status === 'delivered' ||
+            Boolean(
+              message.deliveredTo &&
+              Object.keys(message.deliveredTo).some((uid) => String(uid) !== String(message.senderId))
+            );
+          tickTitle = isRead ? 'Read' : isDelivered ? 'Delivered' : 'Sent';
+        }
+
+        return (
+          <span className="inline-flex" title={tickTitle}>
+            {isRead ? (
+              <CheckCheck className="w-3 h-3 text-[#53bdeb]" />
+            ) : isDelivered ? (
+              <CheckCheck className="w-3 h-3 opacity-70" />
+            ) : (
+              <Check className="w-3 h-3 opacity-70" />
+            )}
+          </span>
+        );
+      })()
+    : null;
+  const timestampColor = isOwn
+    ? 'text-emerald-800/80 dark:text-emerald-200/80'
+    : 'text-slate-400 dark:text-slate-500';
+
   // System Message
   if (isSystem) {
     return (
@@ -643,69 +710,13 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
 
             {/* Time & Read Status ticks */}
             <div
-              className={`flex items-center justify-end gap-1 mt-1 text-[10px] tabular-nums select-none ${
-                isOwn ? 'text-emerald-800/80 dark:text-emerald-200/80' : 'text-slate-400 dark:text-slate-500'
-              }`}
+              className={`-mr-6 mt-0.5 flex items-center justify-end gap-0.5 text-[9px] leading-none tabular-nums select-none ${timestampColor}`}
             >
               {message.isEdited && !isDeletedForEveryone && (
                 <span className="italic opacity-75 mr-0.5">Edited</span>
               )}
               <span>{formatTime(message.timestamp)}</span>
-              {isOwn && (() => {
-                // UPDATED: Group chats require ALL other participants to receive/read for double/blue ticks; direct chat preserved
-                const isGroupChat = activeChat?.type === 'group';
-                const otherParticipants = (activeChat?.participantIds || [])
-                  .map(String)
-                  .filter((uid) => uid !== String(message.senderId));
-
-                let isRead: boolean;
-                let isDelivered: boolean;
-                let tickTitle: string;
-
-                if (isGroupChat && otherParticipants.length > 0) {
-                  const readCount = otherParticipants.filter((uid) => Boolean(message.readBy?.[uid])).length;
-                  const deliveredCount = otherParticipants.filter(
-                    (uid) => Boolean(message.deliveredTo?.[uid]) || Boolean(message.readBy?.[uid])
-                  ).length;
-                  isRead = message.status === 'read' || readCount === otherParticipants.length;
-                  isDelivered = isRead || message.status === 'delivered' || deliveredCount === otherParticipants.length;
-                  tickTitle = isRead
-                    ? `Read by all (${readCount}/${otherParticipants.length})`
-                    : isDelivered
-                    ? `Delivered to all (${readCount}/${otherParticipants.length} read)`
-                    : `Sent (${deliveredCount}/${otherParticipants.length} delivered)`;
-                } else {
-                  isRead =
-                    message.status === 'read' ||
-                    Boolean(
-                      message.readBy &&
-                      Object.keys(message.readBy).some((uid) => String(uid) !== String(message.senderId))
-                    );
-                  isDelivered =
-                    isRead ||
-                    message.status === 'delivered' ||
-                    Boolean(
-                      message.deliveredTo &&
-                      Object.keys(message.deliveredTo).some((uid) => String(uid) !== String(message.senderId))
-                    );
-                  tickTitle = isRead ? 'Read' : isDelivered ? 'Delivered' : 'Sent';
-                }
-
-                return (
-                  <span
-                    className="inline-flex"
-                    title={tickTitle}
-                  >
-                    {isRead ? (
-                      <CheckCheck className="w-3.5 h-3.5 text-[#53bdeb]" />
-                    ) : isDelivered ? (
-                      <CheckCheck className="w-3.5 h-3.5 opacity-70" />
-                    ) : (
-                      <Check className="w-3.5 h-3.5 opacity-70" />
-                    )}
-                  </span>
-                );
-              })()}
+              {timestampTicks}
             </div>
           </div>
 
@@ -758,7 +769,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               overflowX: 'hidden',
               overflowY: 'auto',
               top: menuPlacement.top,
-              zIndex: 50,
+              zIndex: 1000,
             }}
             className="message-action-menu no-scrollbar bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 animate-in fade-in zoom-in-95 duration-150"
           >

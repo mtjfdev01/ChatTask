@@ -293,7 +293,7 @@ export const ProfileView: React.FC = () => {
             {/* ADDED: Profile picture with upload & remove controls */}
             <div className="flex shrink-0 flex-col items-center gap-1.5">
               <div
-                className={`w-16 h-16 rounded-2xl overflow-hidden flex items-center justify-center text-white text-2xl font-bold shadow-md ${currentUser.avatarBg}`}
+                className={`w-16 h-16 rounded-full overflow-hidden flex items-center justify-center text-white text-2xl font-bold shadow-md ${currentUser.avatarBg}`}
               >
                 {currentUser.avatarUrl ? (
                   <img

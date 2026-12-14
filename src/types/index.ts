@@ -33,6 +33,7 @@ export interface User {
   department: Department;
   avatar: string; // initials or url
   avatarUrl?: string | null; // Uploaded profile picture URL / data URL; null means explicitly cleared
+  avatarUpdatedAt?: string | null;
   avatarBg: string; // Tailwind color or hex
   status: UserStatus;
   lastSeen?: string;

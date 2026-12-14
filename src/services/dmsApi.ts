@@ -324,6 +324,15 @@ function getUserAvatarUrl(user: any): string | null | undefined {
   return undefined;
 }
 
+function getUserAvatarUpdatedAt(user: any): string | null | undefined {
+  const updatedAt = Object.prototype.hasOwnProperty.call(user, 'avatar_updated_at')
+    ? user.avatar_updated_at
+    : user.avatarUpdatedAt;
+  if (updatedAt === undefined) return undefined;
+  if (updatedAt === null) return null;
+  return updatedAt instanceof Date ? updatedAt.toISOString() : String(updatedAt);
+}
+
 export const getInitials = (name: string): string => {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) {
@@ -1176,6 +1185,7 @@ class DmsApiService {
         department: dept,
         avatar: getInitials(fullName),
         avatarUrl: getUserAvatarUrl(u),
+        avatarUpdatedAt: getUserAvatarUpdatedAt(u),
         avatarBg: getAvatarBg(u.id),
         status: 'offline',
         email: u.email || '',
@@ -1219,6 +1229,7 @@ class DmsApiService {
         department: dept,
         avatar: getInitials(fullName),
         avatarUrl: getUserAvatarUrl(u),
+        avatarUpdatedAt: getUserAvatarUpdatedAt(u),
         avatarBg: getAvatarBg(u.id),
         status: 'offline',
         email: u.email || '',
@@ -2052,7 +2063,10 @@ class DmsApiService {
   }
 
   // ADDED: Update user profile picture
-  async updateProfileAvatar(avatarUrl: string | null, userId?: string): Promise<{ userId: string; avatarUrl: string | null }> {
+  async updateProfileAvatar(
+    avatarUrl: string | null,
+    userId?: string,
+  ): Promise<{ userId: string; avatarUrl: string | null; updatedAt: string }> {
     const res = await this.request<{ success?: boolean; data: any }>('/chat/profile/avatar', {
       method: 'POST',
       body: JSON.stringify({

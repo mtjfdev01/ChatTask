@@ -211,33 +211,65 @@ function persistMessageCache(messagesByChatId: Record<string, ChatMessage[]>): v
   }
 }
 
-function readPersistedUserAvatars(): Record<string, string> {
+interface PersistedUserAvatar {
+  url: string;
+  updatedAt?: string;
+}
+
+function readPersistedUserAvatars(): Record<string, PersistedUserAvatar> {
   try {
     const stored = localStorage.getItem(USER_AVATAR_CACHE_KEY);
     if (!stored) return {};
-    const parsed = JSON.parse(stored);
+    const parsed: unknown = JSON.parse(stored);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return Object.fromEntries(
-      Object.entries(parsed).filter(
-        (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0,
-      ),
-    );
+    const avatars: Record<string, PersistedUserAvatar> = {};
+    Object.entries(parsed).forEach(([id, value]) => {
+      if (typeof value === 'string' && value.length > 0) {
+        avatars[id] = { url: value };
+      } else if (value && typeof value === 'object' && !Array.isArray(value)) {
+        const entry = value as Record<string, unknown>;
+        if (typeof entry.url === 'string' && entry.url.length > 0) {
+          avatars[id] = {
+            url: entry.url,
+            updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : undefined,
+          };
+        }
+      }
+    });
+    return avatars;
   } catch {
     return {};
   }
 }
 
-function persistUserAvatars(users: Array<Pick<User, 'id' | 'avatarUrl'>>): void {
+function persistUserAvatars(
+  users: Array<Pick<User, 'id' | 'avatarUrl' | 'avatarUpdatedAt'>>,
+  forceClearIds: string[] = [],
+): void {
   try {
     const cachedAvatars = readPersistedUserAvatars();
     users.forEach((user) => {
       const id = String(user.id);
       if (user.avatarUrl === undefined) return;
       if (user.avatarUrl === null || user.avatarUrl === '') {
-        delete cachedAvatars[id];
+        const cached = cachedAvatars[id];
+        const serverTimestamp = user.avatarUpdatedAt ? Date.parse(user.avatarUpdatedAt) : NaN;
+        const cachedTimestamp = cached?.updatedAt ? Date.parse(cached.updatedAt) : NaN;
+        if (
+          forceClearIds.includes(id) ||
+          (Number.isFinite(serverTimestamp) &&
+            (!Number.isFinite(cachedTimestamp) || serverTimestamp > cachedTimestamp))
+        ) {
+          delete cachedAvatars[id];
+        }
       } else {
-        delete cachedAvatars[id];
-        cachedAvatars[id] = user.avatarUrl;
+        const cached = cachedAvatars[id];
+        cachedAvatars[id] = {
+          url: user.avatarUrl,
+          updatedAt:
+            user.avatarUpdatedAt ||
+            (cached?.url === user.avatarUrl ? cached.updatedAt : undefined),
+        };
       }
     });
 
@@ -256,14 +288,24 @@ function persistUserAvatars(users: Array<Pick<User, 'id' | 'avatarUrl'>>): void 
   }
 }
 
-function persistUserAvatar(userId: string, avatarUrl?: string | null): void {
-  persistUserAvatars([{ id: userId, avatarUrl }]);
+function persistUserAvatar(
+  userId: string,
+  avatarUrl?: string | null,
+  updatedAt?: string | null,
+): void {
+  persistUserAvatars(
+    [{ id: userId, avatarUrl, avatarUpdatedAt: updatedAt }],
+    avatarUrl === null ? [String(userId)] : [],
+  );
   try {
     const storedUser = localStorage.getItem('dmstask_persisted_user');
     if (!storedUser) return;
     const user = JSON.parse(storedUser) as User;
     if (String(user.id) !== String(userId)) return;
-    localStorage.setItem('dmstask_persisted_user', JSON.stringify({ ...user, avatarUrl }));
+    localStorage.setItem(
+      'dmstask_persisted_user',
+      JSON.stringify({ ...user, avatarUrl, avatarUpdatedAt: updatedAt }),
+    );
   } catch (error) {
     console.warn('[ChatTask] Could not update the cached profile picture.', error);
   }
@@ -273,10 +315,22 @@ function mergeCachedUserAvatars(users: User[], cachedUsers: User[]): User[] {
   const cachedById = new Map(cachedUsers.map((user) => [String(user.id), user]));
   const persistedAvatars = readPersistedUserAvatars();
   return users.map((user) => {
-    if (user.avatarUrl !== undefined) return user;
-    const cachedAvatar =
-      cachedById.get(String(user.id))?.avatarUrl || persistedAvatars[String(user.id)];
-    return cachedAvatar ? { ...user, avatarUrl: cachedAvatar } : user;
+    if (user.avatarUrl) return user;
+    const cached = persistedAvatars[String(user.id)];
+    const serverTimestamp = user.avatarUpdatedAt ? Date.parse(user.avatarUpdatedAt) : NaN;
+    const cachedTimestamp = cached?.updatedAt ? Date.parse(cached.updatedAt) : NaN;
+    if (
+      user.avatarUrl === null &&
+      Number.isFinite(serverTimestamp) &&
+      (!Number.isFinite(cachedTimestamp) || serverTimestamp > cachedTimestamp)
+    ) {
+      return user;
+    }
+
+    const cachedAvatar = cachedById.get(String(user.id))?.avatarUrl || cached?.url;
+    return cachedAvatar
+      ? { ...user, avatarUrl: cachedAvatar, avatarUpdatedAt: cached?.updatedAt || user.avatarUpdatedAt }
+      : user;
   });
 }
 
@@ -1110,10 +1164,15 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         const res = await dmsApi.updateProfileAvatar(avatarUrl, userId);
         const updatedUserId = String(res?.userId || userId);
         const nextUrl = res?.avatarUrl ?? null;
+        const updatedAt = res?.updatedAt || undefined;
         setUsers((prev) =>
-          prev.map((u) => (String(u.id) === updatedUserId ? { ...u, avatarUrl: nextUrl } : u))
+          prev.map((u) =>
+            String(u.id) === updatedUserId
+              ? { ...u, avatarUrl: nextUrl, avatarUpdatedAt: updatedAt }
+              : u
+          )
         );
-        persistUserAvatar(updatedUserId, nextUrl);
+        persistUserAvatar(updatedUserId, nextUrl, updatedAt);
         addToast(nextUrl ? 'Profile picture updated.' : 'Profile picture removed.', 'success');
         return true;
       } catch (err: any) {
@@ -2388,10 +2447,15 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         if (!payload?.userId) return;
         const uid = String(payload.userId);
         const nextUrl = typeof payload.avatarUrl === 'string' && payload.avatarUrl ? payload.avatarUrl : null;
+        const updatedAt = typeof payload.updatedAt === 'string' ? payload.updatedAt : undefined;
         setUsers((prev) =>
-          prev.map((u) => (String(u.id) === uid ? { ...u, avatarUrl: nextUrl } : u))
+          prev.map((u) =>
+            String(u.id) === uid
+              ? { ...u, avatarUrl: nextUrl, avatarUpdatedAt: updatedAt }
+              : u
+          )
         );
-        persistUserAvatar(uid, nextUrl);
+        persistUserAvatar(uid, nextUrl, updatedAt);
       })
     );
 

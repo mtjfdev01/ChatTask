@@ -846,7 +846,10 @@ export const ChatWindow: React.FC = () => {
         </div>
       )}
       {/* Messages Scroll Area */}
-      <div className="chat-message-scroll-area flex-1 overflow-y-auto p-3 sm:p-4 space-y-1">
+      <div
+        data-chat-message-area
+        className="chat-message-scroll-area flex-1 overflow-y-auto p-3 sm:p-4 space-y-1"
+      >
         {/* Pagination: Load older message history */}
         {activeChat && hasMoreOlderMessages[activeChat.id] !== false && chatMessages.length >= 20 && (
           <div className="flex justify-center my-2">
