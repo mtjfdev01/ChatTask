@@ -203,8 +203,10 @@ export const ChatWindow: React.FC = () => {
   const participantNames = activeChat.participantIds
     .map((id) => getUserById(id)?.name)
     .filter((name): name is string => Boolean(name));
+  const visibleParticipantNames = participantNames.slice(0, 5);
+  const hiddenParticipantCount = Math.max(0, participantNames.length - visibleParticipantNames.length);
   const participantSummary = participantNames.length > 0
-    ? participantNames.join(', ')
+    ? `${visibleParticipantNames.join(', ')}${hiddenParticipantCount > 0 ? ` +${hiddenParticipantCount}` : ''}`
     : `${activeChat.participantIds.length} members`;
 
   // Handle input change & mention trigger
@@ -760,7 +762,10 @@ export const ChatWindow: React.FC = () => {
             <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate flex items-center gap-1.5">
               <span>{activeChat.type === 'direct' && otherUser ? otherUser.name : activeChat.name}</span>
             </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            <p
+              className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+              title={participantNames.join(', ') || participantSummary}
+            >
               {isCurrentChatTyping ? (
                 <span className={isCurrentChatRecording ? "text-rose-600 dark:text-rose-400 font-medium italic animate-pulse flex items-center gap-1" : "text-indigo-600 dark:text-indigo-400 font-medium italic animate-pulse"}>
                   {isCurrentChatRecording && <Mic className="w-3 h-3 inline shrink-0" />}

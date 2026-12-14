@@ -20,6 +20,7 @@ import {
   Calendar,
   Sparkles,
   ExternalLink,
+  X,
 } from 'lucide-react';
 import { ForwardMessageModal } from './ForwardMessageModal';
 import { EmojiPicker } from './EmojiPicker';
@@ -54,6 +55,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const [showForwardModal, setShowForwardModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [showFullEmojiPicker, setShowFullEmojiPicker] = useState(false);
+  const [showReactionDetails, setShowReactionDetails] = useState(false);
+  const [selectedReactionEmoji, setSelectedReactionEmoji] = useState<string | null>(null);
   // ADDED: Inline message edit state
   const [isEditingMessage, setIsEditingMessage] = useState(false);
   const [editDraftText, setEditDraftText] = useState(message.text || '');
@@ -77,41 +80,25 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     const rect = btn.getBoundingClientRect();
     const sideMargin = 8;
     const width = Math.min(MESSAGE_MENU_WIDTH, Math.max(0, window.innerWidth - sideMargin * 2));
-    const scrollArea = bubbleRef.current?.closest('.chat-message-scroll-area');
-    const scrollAreaRect = scrollArea?.getBoundingClientRect();
-    const topBoundary = Math.max(sideMargin, scrollAreaRect?.top ?? 0) + sideMargin;
-    const bottomBoundary = Math.min(
-      window.innerHeight - sideMargin,
-      scrollAreaRect?.bottom ?? window.innerHeight
-    ) - sideMargin;
+    const topBoundary = sideMargin;
+    const bottomBoundary = window.innerHeight - sideMargin;
     const anchorTop = Math.min(Math.max(rect.top, topBoundary), bottomBoundary);
     const anchorBottom = Math.min(Math.max(rect.bottom, topBoundary), bottomBoundary);
     const spaceBelow = Math.max(0, bottomBoundary - anchorBottom - 6);
     const spaceAbove = Math.max(0, anchorTop - topBoundary - 6);
-    const openUp = spaceBelow < MESSAGE_MENU_EST_HEIGHT + 12 && spaceAbove > spaceBelow;
-    const maxHeight = openUp ? spaceAbove : spaceBelow;
+    const availableHeight = Math.max(0, bottomBoundary - topBoundary);
+    const contentHeight = menuRef.current?.scrollHeight || MESSAGE_MENU_EST_HEIGHT;
+    const maxHeight = Math.min(contentHeight, availableHeight);
+    const openUp = spaceBelow < maxHeight + 12 && spaceAbove > spaceBelow;
+    const top = openUp
+      ? Math.max(topBoundary, anchorTop - maxHeight - 6)
+      : Math.min(anchorBottom + 6, bottomBoundary - maxHeight);
 
     // Keep extra clearance from the viewport's right edge.
     const maxLeft = Math.max(sideMargin, window.innerWidth - width - sideMargin - 24);
     const left = Math.max(sideMargin, Math.min(rect.right - width, maxLeft));
 
-    if (openUp) {
-      setMenuPlacement({
-        openUp: true,
-        left,
-        width,
-        maxHeight,
-        bottom: window.innerHeight - anchorTop + 6,
-      });
-    } else {
-      setMenuPlacement({
-        openUp: false,
-        left,
-        width,
-        maxHeight,
-        top: anchorBottom + 6,
-      });
-    }
+    setMenuPlacement({ openUp, left, width, maxHeight, top });
   }, []);
 
   // Long press refs for mobile touch interaction
@@ -140,6 +127,16 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isHighlighted = highlightedMessageId === message.id;
 
   const sender = getUserById(message.senderId);
+  const reactionGroups = message.reactions || [];
+  const hasReactedToMessage = reactionGroups.some((reaction) =>
+    (reaction.userIds || []).map(String).includes(String(currentUser.id))
+  );
+  const reactionSummary = reactionGroups
+    .map((reaction) => `${reaction.emoji} ${(reaction.userIds || []).length}`)
+    .join(', ');
+  const reactionDetails = selectedReactionEmoji
+    ? reactionGroups.filter((reaction) => reaction.emoji === selectedReactionEmoji)
+    : reactionGroups;
   const linkedTask: Task | undefined = message.linkedTaskId
     ? getTaskById(message.linkedTaskId)
     : undefined;
@@ -161,15 +158,26 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       return;
     }
     updateMenuPlacement();
+    const frame = window.requestAnimationFrame(updateMenuPlacement);
     const onReposition = () => updateMenuPlacement();
     window.addEventListener('resize', onReposition);
     // Capture scroll from the chat scroller
     window.addEventListener('scroll', onReposition, true);
     return () => {
+      window.cancelAnimationFrame(frame);
       window.removeEventListener('resize', onReposition);
       window.removeEventListener('scroll', onReposition, true);
     };
-  }, [showMenu, updateMenuPlacement]);
+  }, [showMenu, showFullEmojiPicker, updateMenuPlacement]);
+
+  useEffect(() => {
+    if (!showReactionDetails) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowReactionDetails(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showReactionDetails]);
 
   // Click outside listener to dismiss options menu
   useEffect(() => {
@@ -401,7 +409,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         {!isOwn && (
           <div
             title={sender?.name}
-            className={`w-7 h-7 rounded-full overflow-hidden flex items-center justify-center text-[10px] font-bold text-white shrink-0 mb-1 ${
+            className={`w-7 h-7 rounded-full overflow-hidden flex items-center justify-center text-[10px] font-bold text-white shrink-0 self-start mt-1 ${
               sender ? sender.avatarBg : 'bg-slate-500'
             }`}
           >
@@ -660,28 +668,30 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           {/* Emoji Reactions List below bubble */}
           {!isDeletedForEveryone && message.reactions && message.reactions.length > 0 && (
             <div className={`flex flex-wrap gap-1 mt-1 ${isOwn ? 'justify-end' : 'justify-start'}`}>
-              {message.reactions.map((reaction, i) => {
-                const hasReacted = reaction.userIds.includes(currentUser.id);
-                return (
-                  <button
-                    key={i}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reactToMessage(message.id, reaction.emoji);
-                    }}
-                    className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full text-xs border transition-all ${
-                      hasReacted
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950 dark:border-emerald-700 dark:text-emerald-300'
-                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedReactionEmoji(null);
+                  setShowReactionDetails(true);
+                }}
+                title="View reactions"
+                aria-label={`View reactions: ${reactionSummary}`}
+                className={`message-reaction-pill inline-flex items-center gap-0.5 rounded-full border px-1 py-0.5 text-xs transition-colors ${
+                  hasReactedToMessage
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                {reactionGroups.map((reaction) => (
+                  <span key={reaction.emoji} className="inline-flex items-center gap-0.5">
                     <span className="emoji-glyph text-[10px]">{reaction.emoji}</span>
                     <span className="text-[10px] font-semibold tabular-nums">
-                      {reaction.userIds.length}
+                      {(reaction.userIds || []).length}
                     </span>
-                  </button>
-                );
-              })}
+                  </span>
+                ))}
+              </button>
             </div>
           )}
 
@@ -703,11 +713,10 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               maxHeight: menuPlacement.maxHeight,
               overflowX: 'hidden',
               overflowY: 'auto',
-              top: menuPlacement.openUp ? undefined : menuPlacement.top,
-              bottom: menuPlacement.openUp ? menuPlacement.bottom : undefined,
+              top: menuPlacement.top,
               zIndex: 50,
             }}
-            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 animate-in fade-in zoom-in-95 duration-150"
+            className="message-action-menu no-scrollbar bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200/90 dark:border-slate-800 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 animate-in fade-in zoom-in-95 duration-150"
           >
             {isDeletedForEveryone ? (
               <button
@@ -716,7 +725,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                   setShowMenu(false);
                   void deleteMessage(message.chatId, message.id, 'for_me');
                 }}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400 font-semibold"
+                className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400 font-semibold"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>Delete for me</span>
@@ -734,7 +743,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                         setShowMenu(false);
                         setShowFullEmojiPicker(false);
                       }}
-                      className="emoji-glyph flex h-7 w-7 shrink-0 items-center justify-center hover:scale-110 transition-transform text-base rounded-full hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
+                      className="message-menu-reaction emoji-glyph flex h-7 w-7 shrink-0 items-center justify-center hover:scale-110 transition-transform text-base rounded-full hover:bg-slate-200/60 dark:hover:bg-slate-700/60"
                     >
                       {emoji}
                     </button>
@@ -745,15 +754,15 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       e.stopPropagation();
                       setShowFullEmojiPicker((prev) => !prev);
                     }}
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none ${
+                    className={`message-menu-reaction flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors focus:outline-none ${
                       showFullEmojiPicker
-                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                        : 'bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-600'
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-700/60'
                     }`}
                     title="More emojis"
                     aria-label="More emojis"
                   >
-                    <Plus className={`w-3.5 h-3.5 transition-transform ${showFullEmojiPicker ? 'rotate-45' : ''}`} />
+                    <Plus className={`w-3 h-3 transition-transform ${showFullEmojiPicker ? 'rotate-45' : ''}`} />
                   </button>
                 </div>
 
@@ -776,7 +785,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <button
                       type="button"
                       onClick={handleCreateTaskFromMessage}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors font-bold group/btn"
+                      className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors font-bold group/btn"
                     >
                       <div className="w-6 h-6 rounded-lg bg-emerald-100 dark:bg-emerald-950/80 flex items-center justify-center shrink-0 text-emerald-700 dark:text-emerald-400 group-hover/btn:scale-110 transition-transform">
                         <PlusSquare className="w-4 h-4" />
@@ -794,7 +803,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <button
                       type="button"
                       onClick={handleReply}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                      className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
                     >
                       <Reply className="w-4 h-4 text-slate-400" />
                       <span>Reply</span>
@@ -803,7 +812,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <button
                       type="button"
                       onClick={handleOpenForward}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                      className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
                     >
                       <Forward className="w-4 h-4 text-slate-400" />
                       <span>Forward</span>
@@ -819,7 +828,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                           setEditDraftText(message.text || '');
                           setIsEditingMessage(true);
                         }}
-                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                        className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
                       >
                         <Pencil className="w-4 h-4 text-slate-400" />
                         <span>Edit</span>
@@ -829,7 +838,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                     <button
                       type="button"
                       onClick={handleCopyText}
-                      className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
+                      className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300"
                     >
                       <Copy className="w-4 h-4 text-slate-400" />
                       <span>Copy Message</span>
@@ -840,7 +849,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                 <button
                   type="button"
                   onClick={handleOpenDeleteModal}
-                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400"
+                  className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors text-rose-600 dark:text-rose-400"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>Delete</span>
@@ -854,7 +863,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
                       setShowMenu(false);
                       openTaskDrawer(linkedTask.id);
                     }}
-                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800"
+                    className="message-menu-action w-full flex items-center gap-2.5 px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 transition-colors text-slate-700 dark:text-slate-300 border-t border-slate-100 dark:border-slate-800"
                   >
                     <ExternalLink className="w-4 h-4 text-emerald-600" />
                     <span className="truncate">View Task {linkedTask.code}</span>
@@ -867,6 +876,89 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           </div>,
           document.body
         )}
+      {showReactionDetails && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[1px]"
+          onClick={() => setShowReactionDetails(false)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Message reactions"
+            onClick={(event) => event.stopPropagation()}
+            className="flex max-h-[min(70vh,28rem)] w-full max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <header className="flex items-center justify-between border-b border-slate-100 px-4 py-3 dark:border-slate-800">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Reactions</h2>
+              <button
+                type="button"
+                onClick={() => setShowReactionDetails(false)}
+                className="rounded-full p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                aria-label="Close reactions"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+
+            <div className="flex gap-1 overflow-x-auto border-b border-slate-100 px-3 py-2 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setSelectedReactionEmoji(null)}
+                className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                  selectedReactionEmoji === null
+                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                All {reactionGroups.reduce((count, reaction) => count + (reaction.userIds || []).length, 0)}
+              </button>
+              {reactionGroups.map((reaction) => (
+                <button
+                  key={reaction.emoji}
+                  type="button"
+                  onClick={() => setSelectedReactionEmoji(reaction.emoji)}
+                  aria-label={`Filter by ${reaction.emoji}`}
+                  className={`shrink-0 rounded-full px-2.5 py-1.5 text-xs ${
+                    selectedReactionEmoji === reaction.emoji
+                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="emoji-glyph">{reaction.emoji}</span>{' '}
+                  <span className="font-semibold">{(reaction.userIds || []).length}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="overflow-y-auto p-2">
+              {reactionDetails.flatMap((reaction) =>
+                (reaction.userIds || []).map((reactorId) => {
+                  const user = getUserById(String(reactorId));
+                  return (
+                    <div
+                      key={`${reaction.emoji}-${reactorId}`}
+                      className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                    >
+                      <div className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-semibold text-white ${user?.avatarBg || 'bg-slate-500'}`}>
+                        {user?.avatarUrl ? (
+                          <img src={user.avatarUrl} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          user?.avatar || '??'
+                        )}
+                      </div>
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800 dark:text-slate-100">
+                        {String(reactorId) === String(currentUser.id) ? 'You' : user?.name || 'Unknown user'}
+                      </span>
+                      <span className="emoji-glyph text-lg" aria-label={reaction.emoji}>{reaction.emoji}</span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
       {showForwardModal && (
         <ForwardMessageModal
           message={message}

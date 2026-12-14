@@ -25,6 +25,13 @@ import { chatSocket } from './chatSocket';
  * build-time environment variables, or local development fallback.
  */
 export const getDmsBaseUrl = (): string => {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname.endsWith('.vercel.app')
+  ) {
+    return '/dms-api';
+  }
+
   // 1. Explicit window-injected override (if runtime injection is provided by host)
   if (typeof window !== 'undefined' && (window as any).__DMS_API_URL__) {
     return (window as any).__DMS_API_URL__.replace(/\/$/, '');
@@ -76,6 +83,23 @@ export const getDmsBaseUrl = (): string => {
 
   // Fallback production backend URL
   return 'https://mtjf-erp-backend.up.railway.app';
+};
+
+export const getDmsSocketUrl = (): string => {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname.endsWith('.vercel.app')
+  ) {
+    const runtimeUrl = (window as any).__DMS_API_URL__;
+    const envUrl =
+      (import.meta as any).env?.VITE_DMS_API_URL ||
+      (import.meta as any).env?.VITE_API_URL;
+    return String(runtimeUrl || envUrl || 'https://mtjf-erp-backend.up.railway.app')
+      .trim()
+      .replace(/\/$/, '');
+  }
+
+  return getDmsBaseUrl();
 };
 
 export const DMS_BASE_URL = getDmsBaseUrl();
@@ -406,7 +430,9 @@ export interface LiveSyncOptions {
  * Fast change-detection fingerprinting utilities
  */
 function computeUsersFingerprint(users: User[]): string {
-  return `${users.length}_` + users.map((u) => `${u.id}:${u.name}:${u.department}:${u.role}:${u.status}`).join('|');
+  return `${users.length}_` + users
+    .map((u) => `${u.id}:${u.name}:${u.department}:${u.role}:${u.status}:${u.avatarUrl || ''}`)
+    .join('|');
 }
 
 function computeTasksFingerprint(tasks: Task[]): string {
@@ -929,9 +955,12 @@ class DmsApiService {
       headers: { Accept: 'application/json' },
       credentials: 'include',
     });
-    if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
       this.setAuthenticated(false);
-      throw new Error('Authentication required. Please sign in.');
+      throw new Error(`Authentication required (HTTP ${response.status}). Please sign in.`);
+    }
+    if (!response.ok) {
+      throw new Error(`Could not verify the current session (HTTP ${response.status}).`);
     }
     const data = await response.json();
     this.currentUserId = String(data?.user?.id || this.currentUserId);
@@ -2100,10 +2129,10 @@ class DmsApiService {
   /**
    * React to a message in ERP-Task database
    */
-  async reactToChatMessage(messageId: string, emoji: string, userId: string): Promise<ChatMessage> {
+  async reactToChatMessage(messageId: string, emoji: string): Promise<ChatMessage> {
     const res = await this.request<{ success?: boolean; data: any }>(`/chat/messages/${messageId}/react`, {
       method: 'POST',
-      body: JSON.stringify({ emoji, userId }),
+      body: JSON.stringify({ emoji }),
     });
     return res.data;
   }

@@ -246,18 +246,29 @@ export const TaskDrawer: React.FC = () => {
   };
 
   const formatDateTime = (dateStr: string) => {
-    try {
-      const d = new Date(dateStr);
-      return d.toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return dateStr;
-    }
+    if (!dateStr) return '—';
+    const date = new Date(dateStr);
+    if (Number.isNaN(date.getTime())) return dateStr;
+    return date.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const formatDateOnly = (dateStr: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr || '');
+    if (!match) return dateStr || '—';
+    const [, year, month, day] = match;
+    const date = new Date(Number(year), Number(month) - 1, Number(day));
+    if (Number.isNaN(date.getTime())) return dateStr;
+    return date.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
   };
 
   return (
@@ -688,6 +699,14 @@ export const TaskDrawer: React.FC = () => {
 
         {/* Details Grid */}
         <div className="grid grid-cols-2 gap-4 text-xs border-y border-slate-100 dark:border-slate-800 py-4">
+          <div className="col-span-2">
+            <span className="text-slate-400 dark:text-slate-500 block mb-1">Created At</span>
+            <div className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+              <Clock className="w-3.5 h-3.5" />
+              <span>{formatDateTime(activeTask.createdAt)}</span>
+            </div>
+          </div>
+
           <div>
             <span className="text-slate-400 dark:text-slate-500 block mb-1">Due Date</span>
             <div
@@ -695,11 +714,11 @@ export const TaskDrawer: React.FC = () => {
                 }`}
             >
               <Calendar className="w-3.5 h-3.5" />
-              <span>{formatDateTime(activeTask.dueDate)}</span>
+              <span>{formatDateOnly(activeTask.dueDate)}</span>
             </div>
             {(activeTask as any).originalDueDate && (activeTask as any).originalDueDate !== activeTask.dueDate && (
               <div className="text-[10px] text-slate-400 dark:text-slate-500 line-through mt-0.5">
-                Orig: {formatDateTime((activeTask as any).originalDueDate)}
+                Orig: {formatDateOnly((activeTask as any).originalDueDate)}
               </div>
             )}
           </div>

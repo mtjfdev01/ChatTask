@@ -38,11 +38,62 @@ interface Toast {
 
 const MESSAGE_CACHE_KEY = 'dmstask_persisted_messages_by_chat';
 const LEGACY_MESSAGES_CACHE_KEY = 'dmstask_persisted_messages';
+const TASK_CACHE_KEY = 'dmstask_persisted_tasks';
 const MAX_CACHED_CHATS = 40;
 const MAX_CACHED_MESSAGES_PER_CHAT = 25;
 const MAX_CACHED_MESSAGE_CHARS = 24_000;
 const MAX_MESSAGE_CACHE_CHARS = 350_000;
 let hasWarnedAboutMessageCache = false;
+
+function taskCacheKey(userId: string): string {
+  return `${TASK_CACHE_KEY}_${userId}`;
+}
+
+function readPersistedTasks(userId: string): Task[] {
+  if (typeof window === 'undefined' || !userId) return [];
+  try {
+    const stored = localStorage.getItem(taskCacheKey(userId));
+    if (!stored) return [];
+    const parsed: unknown = JSON.parse(stored);
+    return Array.isArray(parsed)
+      ? parsed.filter((task): task is Task =>
+          typeof task === 'object' &&
+          task !== null &&
+          'id' in task &&
+          'title' in task &&
+          'status' in task
+        )
+      : [];
+  } catch (error) {
+    console.warn('[ChatTask] Could not read the offline task cache.', error);
+    return [];
+  }
+}
+
+function persistTasks(userId: string, tasks: Task[]): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    localStorage.setItem(taskCacheKey(userId), JSON.stringify(tasks));
+  } catch (error) {
+    try {
+      const compactTasks = tasks.map((task) => ({
+        ...task,
+        rawTask: undefined,
+        attachments: task.attachments.map((attachment) => ({
+          ...attachment,
+          url: /^(data:|blob:)/i.test(attachment.url) ? '' : attachment.url,
+        })),
+        proof: task.proof?.photoUrl && /^(data:|blob:)/i.test(task.proof.photoUrl)
+          ? { ...task.proof, photoUrl: undefined }
+          : task.proof,
+      }));
+      localStorage.setItem(taskCacheKey(userId), JSON.stringify(compactTasks));
+      console.warn('[ChatTask] Saved a compact offline task cache after the full cache exceeded browser storage.', error);
+    } catch (retryError) {
+      console.warn('[ChatTask] Could not save the offline task cache.', retryError);
+    }
+  }
+}
 
 function isLegacyEncryptedMessageText(text?: string): boolean {
   return Boolean(
@@ -156,6 +207,27 @@ function persistMessageCache(messagesByChatId: Record<string, ChatMessage[]>): v
       }
     }
   }
+}
+
+function persistUserAvatar(userId: string, avatarUrl?: string): void {
+  try {
+    const storedUser = localStorage.getItem('dmstask_persisted_user');
+    if (!storedUser) return;
+    const user = JSON.parse(storedUser) as User;
+    if (String(user.id) !== String(userId)) return;
+    localStorage.setItem('dmstask_persisted_user', JSON.stringify({ ...user, avatarUrl }));
+  } catch (error) {
+    console.warn('[ChatTask] Could not update the cached profile picture.', error);
+  }
+}
+
+function mergeCachedUserAvatars(users: User[], cachedUsers: User[]): User[] {
+  const cachedById = new Map(cachedUsers.map((user) => [String(user.id), user]));
+  return users.map((user) => {
+    if (user.avatarUrl) return user;
+    const cachedAvatar = cachedById.get(String(user.id))?.avatarUrl;
+    return cachedAvatar ? { ...user, avatarUrl: cachedAvatar } : user;
+  });
 }
 
 interface AppStoreContextType {
@@ -402,6 +474,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
     return '';
   });
+  const taskCacheUserIdRef = useRef(currentUserId);
   const hasBootCache = useMemo(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -409,9 +482,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (!authenticated) return false;
       const cachedChats = localStorage.getItem('dmstask_persisted_chats');
       const cachedMsgs = localStorage.getItem(MESSAGE_CACHE_KEY);
+      const hasCachedTasks = readPersistedTasks(currentUserId).length > 0;
       return (
         Boolean(cachedChats && cachedChats !== '[]') ||
-        Boolean(cachedMsgs && cachedMsgs !== '{}')
+        Boolean(cachedMsgs && cachedMsgs !== '{}') ||
+        hasCachedTasks
       );
     } catch {
       return false;
@@ -420,7 +495,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   // Authenticated + cached open: skip splash/skeleton immediately
   const [isLoadingDms, setIsLoadingDms] = useState<boolean>(() => !hasBootCache);
-  const [isDmsConnected, setIsDmsConnected] = useState<boolean>(() => hasBootCache);
+  const [isDmsConnected, setIsDmsConnected] = useState<boolean>(
+    () => hasBootCache && (typeof navigator === 'undefined' || navigator.onLine)
+  );
   const [isLiveSyncing, setIsLiveSyncing] = useState<boolean>(true);
   const [lastSyncTimestamp, setLastSyncTimestamp] = useState<number | null>(null);
   const dmsRefreshRequestIdRef = useRef(0);
@@ -485,7 +562,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const currentUser = getUserById(currentUserId) || usersWithPresence[0] || FALLBACK_EMPTY_USER;
 
   // Tasks state (Fetched from DMS)
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<Task[]>(() => readPersistedTasks(currentUserId));
+  useEffect(() => {
+    if (taskCacheUserIdRef.current !== currentUserId) return;
+    persistTasks(currentUserId, tasks);
+  }, [tasks, currentUserId]);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [isTaskDrawerOpen, setIsTaskDrawerOpen] = useState<boolean>(false);
   const activeTask = tasks.find((t) => t.id === activeTaskId) || null;
@@ -982,6 +1063,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setUsers((prev) =>
           prev.map((u) => (String(u.id) === updatedUserId ? { ...u, avatarUrl: nextUrl } : u))
         );
+        persistUserAvatar(updatedUserId, nextUrl);
         addToast(nextUrl ? 'Profile picture updated.' : 'Profile picture removed.', 'success');
         return true;
       } catch (err: any) {
@@ -1168,13 +1250,16 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
 
       if (fetchedUsers.length > 0) {
-        setUsers(fetchedUsers);
+        setUsers((previous) => mergeCachedUserAvatars(fetchedUsers, previous));
+        const signedInUser = fetchedUsers.find((user) => String(user.id) === String(syncUserId));
+        if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
         // Ensure currentUserId points to the actual logged-in user if email is matched
         if (dmsApi.currentEmail) {
           const matched = fetchedUsers.find(
             (u) => u.email.toLowerCase() === dmsApi.currentEmail?.toLowerCase()
           );
           if (matched && matched.id !== currentUserId) {
+            taskCacheUserIdRef.current = matched.id;
             setLocalCurrentUserId(matched.id);
             if (typeof window !== 'undefined') {
               localStorage.setItem('dmstask_persisted_user_id', matched.id);
@@ -1278,7 +1363,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       if (requestId !== dmsRefreshRequestIdRef.current) return;
       console.warn('DMS API sync warning:', err?.message);
       setIsDmsConnected(false);
-      if (err?.message?.includes('401') || err?.message?.includes('Unauthorized')) {
+      if (
+        err?.message?.includes('401') ||
+        err?.message?.includes('403') ||
+        err?.message?.includes('Unauthorized')
+      ) {
         setIsAuthenticated(false);
       }
       if (
@@ -1315,7 +1404,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       ]);
 
       if (fetchedUsers && fetchedUsers.length > 0) {
-        setUsers(fetchedUsers);
+        setUsers((previous) => mergeCachedUserAvatars(fetchedUsers, previous));
+        const signedInUser = fetchedUsers.find((user) => String(user.id) === String(syncUserId));
+        if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
       }
 
       // Soft open used to skip tasks → board/counts reset to 0 until a later poll tick.
@@ -1373,7 +1464,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
     } catch (err: any) {
       console.warn('Soft sync warning:', err?.message);
-      if (err?.message?.includes('401') || err?.message?.includes('Unauthorized')) {
+      if (
+        err?.message?.includes('401') ||
+        err?.message?.includes('403') ||
+        err?.message?.includes('Unauthorized')
+      ) {
         setIsAuthenticated(false);
       }
     }
@@ -1423,8 +1518,11 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setLastSyncTimestamp(delta.timestamp);
 
       // 1. Dynamic Users & Directory update
-      if (delta.changed.users && delta.users && delta.users.length > 0) {
-        setUsers(delta.users);
+      const updatedUsers = delta.users;
+      if (delta.changed.users && updatedUsers && updatedUsers.length > 0) {
+        setUsers((previous) => mergeCachedUserAvatars(updatedUsers, previous));
+        const signedInUser = updatedUsers.find((user) => String(user.id) === String(currentUserId));
+        if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
       }
 
       // 2. Dynamic Tasks & Kanban Board update (status, comments, checklists)
@@ -2240,6 +2338,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setUsers((prev) =>
           prev.map((u) => (String(u.id) === uid ? { ...u, avatarUrl: nextUrl } : u))
         );
+        persistUserAvatar(uid, nextUrl);
       })
     );
 
@@ -2327,6 +2426,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         setIsAuthenticated(true);
         setActiveChatId(null);
         const uid = String(loggedUser.id || '5');
+        if (taskCacheUserIdRef.current !== uid) {
+          taskCacheUserIdRef.current = uid;
+          setTasks(readPersistedTasks(uid));
+        }
         setLocalCurrentUserId(uid);
         if (typeof window !== 'undefined') {
           localStorage.setItem('dmstask_persisted_user_id', uid);
@@ -2366,7 +2469,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       await dmsApi.logout();
     } finally {
       setIsAuthenticated(false);
+      taskCacheUserIdRef.current = '';
       setLocalCurrentUserId('');
+      setTasks([]);
       setActiveChatId(null);
       setMessages([]);
       setChats([]);
@@ -2388,7 +2493,9 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       await dmsApi.logout().catch(() => {});
     } finally {
       setIsAuthenticated(false);
+      taskCacheUserIdRef.current = '';
       setLocalCurrentUserId('');
+      setTasks([]);
       setActiveChatId(null);
       setMessages([]);
       setChats([]);
@@ -2414,6 +2521,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const setCurrentUserId = useCallback(
     async (userId: string) => {
       const uid = String(userId);
+      if (taskCacheUserIdRef.current !== uid) {
+        taskCacheUserIdRef.current = uid;
+        setTasks(readPersistedTasks(uid));
+      }
       setLocalCurrentUserId(uid);
       dmsApi.setCurrentUserId(uid);
 
@@ -2714,19 +2825,23 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const reactToMessage = useCallback(
     (messageId: string, emoji: string) => {
       dmsApi
-        .reactToChatMessage(messageId, emoji, currentUser.id)
+        .reactToChatMessage(messageId, emoji)
         .then((updatedMessage) => {
-          setMessages((prev) =>
-            prev.map((message) =>
-              message.id === updatedMessage.id ? { ...message, ...updatedMessage } : message
-            )
-          );
+          setMessagesByChatId((prev) => ({
+            ...prev,
+            [updatedMessage.chatId]: (prev[updatedMessage.chatId] || []).map((message) =>
+              message.id === updatedMessage.id
+                ? { ...message, reactions: updatedMessage.reactions || [] }
+                : message
+            ),
+          }));
         })
         .catch((err) => {
-          console.error('Failed to persist reaction to DMS backend:', err?.message);
+          console.error('Failed to persist reaction to DMS backend:', err);
+          addToast(err?.message || 'Could not update message reaction.', 'error');
         });
     },
-    [currentUser.id]
+    [addToast]
   );
 
   // ========================================================

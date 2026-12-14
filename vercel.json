@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/dms-api/:path*",
+      "destination": "https://mtjf-erp-backend.up.railway.app/:path*"
+    }
+  ]
+}

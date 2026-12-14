@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { ChatMessage } from '../types';
-import { getDmsBaseUrl } from './dmsApi';
+import { getDmsSocketUrl } from './dmsApi';
 
 export type SocketEventHandler = (...args: any[]) => void;
 
@@ -16,7 +16,7 @@ class ChatSocketService {
   private appVisibility: 'foreground' | 'background' = 'foreground';
 
   private getSocketUrl(): string {
-    const baseUrl = getDmsBaseUrl();
+    const baseUrl = getDmsSocketUrl();
     if (baseUrl.startsWith('/')) {
       if (typeof window !== 'undefined' && window.location) {
         const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
