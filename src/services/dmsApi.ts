@@ -314,6 +314,16 @@ export const capitalizeWords = (str: string): string => {
     .join(' ');
 };
 
+function getUserAvatarUrl(user: any): string | null | undefined {
+  if (Object.prototype.hasOwnProperty.call(user, 'avatar_url')) {
+    return typeof user.avatar_url === 'string' && user.avatar_url ? user.avatar_url : null;
+  }
+  if (Object.prototype.hasOwnProperty.call(user, 'avatarUrl')) {
+    return typeof user.avatarUrl === 'string' && user.avatarUrl ? user.avatarUrl : null;
+  }
+  return undefined;
+}
+
 export const getInitials = (name: string): string => {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) {
@@ -1165,7 +1175,7 @@ class DmsApiService {
         designation: formatUserDesignation(u.role, dept),
         department: dept,
         avatar: getInitials(fullName),
-        avatarUrl: u.avatar_url || u.avatarUrl || undefined, // ADDED: Map profile picture
+        avatarUrl: getUserAvatarUrl(u),
         avatarBg: getAvatarBg(u.id),
         status: 'offline',
         email: u.email || '',
@@ -1208,7 +1218,7 @@ class DmsApiService {
         designation: formatUserDesignation(u.role, dept),
         department: dept,
         avatar: getInitials(fullName),
-        avatarUrl: u.avatar_url || u.avatarUrl || undefined, // ADDED: Map profile picture
+        avatarUrl: getUserAvatarUrl(u),
         avatarBg: getAvatarBg(u.id),
         status: 'offline',
         email: u.email || '',

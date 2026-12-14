@@ -39,10 +39,12 @@ interface Toast {
 const MESSAGE_CACHE_KEY = 'dmstask_persisted_messages_by_chat';
 const LEGACY_MESSAGES_CACHE_KEY = 'dmstask_persisted_messages';
 const TASK_CACHE_KEY = 'dmstask_persisted_tasks';
+const USER_AVATAR_CACHE_KEY = 'dmstask_persisted_user_avatars';
 const MAX_CACHED_CHATS = 40;
 const MAX_CACHED_MESSAGES_PER_CHAT = 25;
 const MAX_CACHED_MESSAGE_CHARS = 24_000;
 const MAX_MESSAGE_CACHE_CHARS = 350_000;
+const MAX_USER_AVATAR_CACHE_CHARS = 1_000_000;
 let hasWarnedAboutMessageCache = false;
 
 function taskCacheKey(userId: string): string {
@@ -209,7 +211,53 @@ function persistMessageCache(messagesByChatId: Record<string, ChatMessage[]>): v
   }
 }
 
-function persistUserAvatar(userId: string, avatarUrl?: string): void {
+function readPersistedUserAvatars(): Record<string, string> {
+  try {
+    const stored = localStorage.getItem(USER_AVATAR_CACHE_KEY);
+    if (!stored) return {};
+    const parsed = JSON.parse(stored);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0,
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+function persistUserAvatars(users: Array<Pick<User, 'id' | 'avatarUrl'>>): void {
+  try {
+    const cachedAvatars = readPersistedUserAvatars();
+    users.forEach((user) => {
+      const id = String(user.id);
+      if (user.avatarUrl === undefined) return;
+      if (user.avatarUrl === null || user.avatarUrl === '') {
+        delete cachedAvatars[id];
+      } else {
+        delete cachedAvatars[id];
+        cachedAvatars[id] = user.avatarUrl;
+      }
+    });
+
+    let entries = Object.entries(cachedAvatars);
+    while (entries.length > 0) {
+      const serialized = JSON.stringify(Object.fromEntries(entries));
+      if (serialized.length <= MAX_USER_AVATAR_CACHE_CHARS) {
+        localStorage.setItem(USER_AVATAR_CACHE_KEY, serialized);
+        return;
+      }
+      entries = entries.slice(1);
+    }
+    localStorage.setItem(USER_AVATAR_CACHE_KEY, '{}');
+  } catch (error) {
+    console.warn('[ChatTask] Could not update the cached user pictures.', error);
+  }
+}
+
+function persistUserAvatar(userId: string, avatarUrl?: string | null): void {
+  persistUserAvatars([{ id: userId, avatarUrl }]);
   try {
     const storedUser = localStorage.getItem('dmstask_persisted_user');
     if (!storedUser) return;
@@ -223,9 +271,11 @@ function persistUserAvatar(userId: string, avatarUrl?: string): void {
 
 function mergeCachedUserAvatars(users: User[], cachedUsers: User[]): User[] {
   const cachedById = new Map(cachedUsers.map((user) => [String(user.id), user]));
+  const persistedAvatars = readPersistedUserAvatars();
   return users.map((user) => {
-    if (user.avatarUrl) return user;
-    const cachedAvatar = cachedById.get(String(user.id))?.avatarUrl;
+    if (user.avatarUrl !== undefined) return user;
+    const cachedAvatar =
+      cachedById.get(String(user.id))?.avatarUrl || persistedAvatars[String(user.id)];
     return cachedAvatar ? { ...user, avatarUrl: cachedAvatar } : user;
   });
 }
@@ -1059,7 +1109,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       try {
         const res = await dmsApi.updateProfileAvatar(avatarUrl, userId);
         const updatedUserId = String(res?.userId || userId);
-        const nextUrl = res?.avatarUrl ?? undefined;
+        const nextUrl = res?.avatarUrl ?? null;
         setUsers((prev) =>
           prev.map((u) => (String(u.id) === updatedUserId ? { ...u, avatarUrl: nextUrl } : u))
         );
@@ -1251,6 +1301,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       if (fetchedUsers.length > 0) {
         setUsers((previous) => mergeCachedUserAvatars(fetchedUsers, previous));
+        persistUserAvatars(fetchedUsers);
         const signedInUser = fetchedUsers.find((user) => String(user.id) === String(syncUserId));
         if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
         // Ensure currentUserId points to the actual logged-in user if email is matched
@@ -1405,6 +1456,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       if (fetchedUsers && fetchedUsers.length > 0) {
         setUsers((previous) => mergeCachedUserAvatars(fetchedUsers, previous));
+        persistUserAvatars(fetchedUsers);
         const signedInUser = fetchedUsers.find((user) => String(user.id) === String(syncUserId));
         if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
       }
@@ -1521,6 +1573,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       const updatedUsers = delta.users;
       if (delta.changed.users && updatedUsers && updatedUsers.length > 0) {
         setUsers((previous) => mergeCachedUserAvatars(updatedUsers, previous));
+        persistUserAvatars(updatedUsers);
         const signedInUser = updatedUsers.find((user) => String(user.id) === String(currentUserId));
         if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
       }
@@ -2334,7 +2387,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       chatSocket.on('user_avatar_updated', (payload: any) => {
         if (!payload?.userId) return;
         const uid = String(payload.userId);
-        const nextUrl = payload.avatarUrl || undefined;
+        const nextUrl = typeof payload.avatarUrl === 'string' && payload.avatarUrl ? payload.avatarUrl : null;
         setUsers((prev) =>
           prev.map((u) => (String(u.id) === uid ? { ...u, avatarUrl: nextUrl } : u))
         );
@@ -2477,6 +2530,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       setChats([]);
       if (typeof window !== 'undefined') {
         localStorage.removeItem('dmstask_persisted_user_id');
+        localStorage.removeItem(USER_AVATAR_CACHE_KEY);
         localStorage.removeItem('dmstask_persisted_messages');
         localStorage.removeItem('dmstask_persisted_chats');
         localStorage.removeItem('dmstask_is_authenticated');
@@ -2504,6 +2558,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         localStorage.removeItem('dms_token');
         localStorage.removeItem('dms_user_email');
         localStorage.removeItem('dmstask_persisted_user_id');
+        localStorage.removeItem(USER_AVATAR_CACHE_KEY);
         localStorage.removeItem('dmstask_persisted_messages');
         localStorage.removeItem('dmstask_persisted_chats');
         localStorage.removeItem('dmstask_is_authenticated');
