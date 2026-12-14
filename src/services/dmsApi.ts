@@ -527,9 +527,6 @@ class DmsApiService {
       this.currentEmail = localStorage.getItem('dms_user_email');
       this.currentUserId = localStorage.getItem('dmstask_persisted_user_id') || '';
 
-      // Initialize departments dynamically from ERP backend
-      this.fetchDepartments().catch(() => {});
-
       // Setup Cross-Tab Dynamic Synchronization via BroadcastChannel
       try {
         if ('BroadcastChannel' in window) {
@@ -999,11 +996,19 @@ class DmsApiService {
       response = await fetch(directUrl, { ...options, headers, credentials: 'include' });
     }
 
-    // Handle session expiration
+    // Confirm the session itself is invalid before clearing it. A single
+    // endpoint can return 401 for a resource-specific reason.
     if (response.status === 401) {
-      this.setAuthenticated(false);
-      this.logout().catch(() => {});
-      throw new Error('Session expired. Please sign in again.');
+      try {
+        await this.ensureAuthenticated();
+      } catch (error) {
+        if (error instanceof Error && error.message.includes('Authentication required')) {
+          this.logout().catch(() => {});
+          throw new Error('Session expired (HTTP 401). Please sign in again.');
+        }
+        throw error;
+      }
+      throw new Error('This account is not authorized to access this resource.');
     }
 
     if (!response.ok) {
