@@ -327,27 +327,71 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     }
   };
 
-  // Render text with highlighted @mentions
+  // Render message URLs as links while preserving mention styling.
   const renderMessageText = (text: string) => {
     const mentionRegex = /(@[a-zA-Z0-9_\s]+?)(?=[.,!?:;]|\s|$)/g;
-    const parts = text.split(mentionRegex);
+    const urlRegex = /(\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+)/gi;
+    const parts = text.split(urlRegex);
 
-    return parts.map((part, index) => {
-      if (part.startsWith('@')) {
+    const renderPlainText = (part: string, keyPrefix: number) =>
+      part.split(mentionRegex).map((textPart, mentionIndex) => {
+        if (!textPart.startsWith('@')) {
+          return <React.Fragment key={`${keyPrefix}-${mentionIndex}`}>{textPart}</React.Fragment>;
+        }
         return (
           <span
-            key={index}
+            key={`${keyPrefix}-${mentionIndex}`}
             className={`font-semibold px-1 py-0.5 rounded ${
               isOwn
                 ? 'bg-emerald-700 text-emerald-100'
                 : 'bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300'
             }`}
           >
-            {part}
+            {textPart}
           </span>
         );
+      });
+
+    return parts.map((part, index) => {
+      if (!/^(https?:\/\/|www\.)/i.test(part)) {
+        return (
+          <React.Fragment key={index}>
+            {renderPlainText(part, index)}
+          </React.Fragment>
+        );
       }
-      return part;
+
+      const trailingPunctuation = part.match(/[.,!?;:]+$/)?.[0] || '';
+      const linkText = trailingPunctuation
+        ? part.slice(0, -trailingPunctuation.length)
+        : part;
+      const href = linkText.toLowerCase().startsWith('www.')
+        ? `https://${linkText}`
+        : linkText;
+
+      try {
+        const parsedUrl = new URL(href);
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          return <React.Fragment key={index}>{part}</React.Fragment>;
+        }
+      } catch {
+        return <React.Fragment key={index}>{part}</React.Fragment>;
+      }
+
+      return (
+        <React.Fragment key={index}>
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => event.stopPropagation()}
+            className="break-all text-emerald-800 underline decoration-emerald-700/70 underline-offset-2 hover:decoration-2 dark:text-emerald-300 dark:decoration-emerald-300/70"
+          >
+            {linkText}
+          </a>
+          {trailingPunctuation}
+        </React.Fragment>
+      );
     });
   };
 
