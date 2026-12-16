@@ -337,11 +337,12 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     }
   };
 
-  // Render message URLs as links while preserving mention styling.
+  // Render URLs and email addresses as links while preserving mention styling.
   const renderMessageText = (text: string) => {
     const mentionRegex = /(@[a-zA-Z0-9_\s]+?)(?=[.,!?:;]|\s|$)/g;
-    const urlRegex = /(\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+)/gi;
-    const parts = text.split(urlRegex);
+    const linkRegex =
+      /(\bhttps?:\/\/[^\s<>"']+|\bwww\.[^\s<>"']+|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b)/gi;
+    const parts = text.split(linkRegex);
 
     const renderPlainText = (part: string, keyPrefix: number) =>
       part.split(mentionRegex).map((textPart, mentionIndex) => {
@@ -363,7 +364,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       });
 
     return parts.map((part, index) => {
-      if (!/^(https?:\/\/|www\.)/i.test(part)) {
+      const isEmailAddress = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(part);
+      if (!isEmailAddress && !/^(https?:\/\/|www\.)/i.test(part)) {
         return (
           <React.Fragment key={index}>
             {renderPlainText(part, index)}
@@ -375,25 +377,29 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       const linkText = trailingPunctuation
         ? part.slice(0, -trailingPunctuation.length)
         : part;
-      const href = linkText.toLowerCase().startsWith('www.')
+      const href = isEmailAddress
+        ? `mailto:${linkText}`
+        : linkText.toLowerCase().startsWith('www.')
         ? `https://${linkText}`
         : linkText;
 
-      try {
-        const parsedUrl = new URL(href);
-        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      if (!isEmailAddress) {
+        try {
+          const parsedUrl = new URL(href);
+          if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+            return <React.Fragment key={index}>{part}</React.Fragment>;
+          }
+        } catch {
           return <React.Fragment key={index}>{part}</React.Fragment>;
         }
-      } catch {
-        return <React.Fragment key={index}>{part}</React.Fragment>;
       }
 
       return (
         <React.Fragment key={index}>
           <a
             href={href}
-            target="_blank"
-            rel="noopener noreferrer"
+            target={isEmailAddress ? undefined : '_blank'}
+            rel={isEmailAddress ? undefined : 'noopener noreferrer'}
             onClick={(event) => event.stopPropagation()}
             className="break-all text-emerald-800 underline decoration-emerald-700/70 underline-offset-2 hover:decoration-2 dark:text-emerald-300 dark:decoration-emerald-300/70"
           >

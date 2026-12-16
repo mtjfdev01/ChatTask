@@ -65,7 +65,7 @@ export const ChatWindow: React.FC = () => {
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -210,9 +210,18 @@ export const ChatWindow: React.FC = () => {
     : `${activeChat.participantIds.length} members`;
 
   // Handle input change & mention trigger
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const resizeComposerInput = (element: HTMLTextAreaElement | null) => {
+    if (!element) return;
+    element.style.height = 'auto';
+    const nextHeight = Math.min(element.scrollHeight, 128);
+    element.style.height = `${nextHeight}px`;
+    element.style.overflowY = element.scrollHeight > 128 ? 'auto' : 'hidden';
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     setInputText(value);
+    resizeComposerInput(e.currentTarget);
 
     // Throttle / debounce real-time typing indicator over WebSocket
     if (activeChat) {
@@ -263,6 +272,7 @@ export const ChatWindow: React.FC = () => {
     setInputText(newText);
     setShowMentionMenu(false);
     inputRef.current?.focus();
+    requestAnimationFrame(() => resizeComposerInput(inputRef.current));
   };
 
   const formatFileSize = (bytes: number): string => {
@@ -387,6 +397,10 @@ export const ChatWindow: React.FC = () => {
     }
 
     setInputText('');
+    if (inputRef.current) {
+      inputRef.current.style.height = '38px';
+      inputRef.current.style.overflowY = 'hidden';
+    }
     setPendingAttachments([]);
     setReplyMessage(null);
     setTaskQuoteForComposer(null);
@@ -763,7 +777,7 @@ export const ChatWindow: React.FC = () => {
               <span>{activeChat.type === 'direct' && otherUser ? otherUser.name : activeChat.name}</span>
             </h3>
             <p
-              className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+              className="min-w-0 text-[11px] text-slate-500 dark:text-slate-400"
               title={participantNames.join(', ') || participantSummary}
             >
               {isCurrentChatTyping ? (
@@ -791,7 +805,18 @@ export const ChatWindow: React.FC = () => {
                   </span>
                 </span>
               ) : (
-                participantSummary
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate">
+                    {participantNames.length > 0
+                      ? visibleParticipantNames.join(', ')
+                      : `${activeChat.participantIds.length} members`}
+                  </span>
+                  {hiddenParticipantCount > 0 && (
+                    <span className="shrink-0 rounded-full bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300">
+                      +{hiddenParticipantCount}
+                    </span>
+                  )}
+                </span>
               )}
             </p>
           </div>
@@ -1213,9 +1238,9 @@ export const ChatWindow: React.FC = () => {
 
             {/* Input Box */}
             <div className="flex-1 min-w-0 relative">
-              <input
+              <textarea
                 ref={inputRef}
-                type="text"
+                rows={1}
                 placeholder={pendingAttachments.length > 0 ? "Add a caption..." : "Type a message..."}
                 value={inputText}
                 onChange={handleInputChange}
@@ -1226,7 +1251,7 @@ export const ChatWindow: React.FC = () => {
                     handleSendMessage();
                   }
                 }}
-                className="w-full min-w-0 px-3.5 py-2 text-xs sm:text-sm rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-all"
+                className="block w-full min-w-0 min-h-[38px] max-h-32 resize-none overflow-y-hidden px-3.5 py-2 text-xs sm:text-sm leading-5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-colors"
               />
             </div>
 
