@@ -23,6 +23,37 @@ button {
   min-width: 44px;
 }
 
+.chat-composer-icon-button {
+  min-width: 32px;
+  width: 32px;
+}
+
+@media (max-width: 639px) {
+  .chat-composer-send-button {
+    display: grid;
+    place-items: center;
+    position: relative;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 9999px;
+    background-color: #000;
+  }
+
+  .chat-composer-send-button > svg {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+  }
+
+  .chat-composer-send-button:hover {
+    background-color: #1f2937;
+  }
+}
+
 .chat-filter-chip {
   min-height: 0;
   height: 30px;

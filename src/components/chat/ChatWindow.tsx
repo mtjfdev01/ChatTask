@@ -1123,7 +1123,7 @@ export const ChatWindow: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="flex min-w-0 items-center gap-1 sm:gap-2">
+          <div className="flex min-w-0 items-center gap-0 sm:gap-1">
             {/* Core Feature #2: Task button right in composer */}
             <button
               onClick={handleCreateTaskInChat}
@@ -1138,7 +1138,7 @@ export const ChatWindow: React.FC = () => {
             <div className="relative" ref={attachmentMenuRef}>
               <button
                 onClick={() => setShowAttachmentMenu(!showAttachmentMenu)}
-                className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors shrink-0"
+                className="chat-composer-icon-button flex h-11 w-8 min-w-0 shrink-0 items-center justify-center rounded-xl p-0 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
                 title="Attach file or photo"
               >
                 <Paperclip className="w-4 h-4" />
@@ -1201,7 +1201,7 @@ export const ChatWindow: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowEmojiPicker((prev) => !prev)}
-                className={`p-2 rounded-xl transition-colors shrink-0 ${
+                className={`chat-composer-icon-button flex h-11 w-8 min-w-0 shrink-0 items-center justify-center rounded-xl p-0 transition-colors ${
                   showEmojiPicker
                     ? 'text-emerald-600 bg-emerald-50 dark:text-emerald-400 dark:bg-emerald-950/60'
                     : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -1270,7 +1270,7 @@ export const ChatWindow: React.FC = () => {
             <button
               onClick={handleSendMessage}
               disabled={!inputText.trim() && pendingAttachments.length === 0}
-              className="p-2 sm:px-3.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:hover:bg-indigo-600 text-white font-semibold text-xs transition-colors flex items-center gap-1.5 shrink-0 shadow-xs"
+              className="chat-composer-send-button p-2 sm:px-3.5 sm:py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:hover:bg-indigo-600 text-white font-semibold text-xs transition-colors flex items-center gap-1.5 shrink-0 shadow-xs"
               title="Send message"
             >
               <Send className="w-4 h-4" />
