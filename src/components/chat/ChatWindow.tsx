@@ -1251,7 +1251,7 @@ export const ChatWindow: React.FC = () => {
                     handleSendMessage();
                   }
                 }}
-                className="block w-full min-w-0 min-h-[38px] max-h-32 resize-none overflow-y-hidden px-3.5 py-2 text-xs sm:text-sm leading-5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none transition-colors"
+                className="block w-full min-w-0 min-h-[38px] max-h-32 resize-none overflow-y-hidden px-3.5 py-2 text-xs sm:text-sm leading-5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-500 focus:bg-white dark:focus:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 [&::placeholder]:whitespace-nowrap [&::placeholder]:overflow-hidden [&::placeholder]:text-ellipsis focus:outline-none transition-colors"
               />
             </div>
 

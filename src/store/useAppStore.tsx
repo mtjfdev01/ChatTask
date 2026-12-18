@@ -345,6 +345,7 @@ interface AppStoreContextType {
   fetchDepartments: () => Promise<DepartmentMeta[]>;
   setCurrentUserId: (userId: string) => void;
   getUserById: (userId: string) => User | undefined;
+  getUserAvatarUrlById: (userId: string) => string | undefined;
   isLoadingDms: boolean;
   isDmsConnected: boolean;
   isLiveSyncing: boolean;
@@ -660,6 +661,15 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       };
     },
     [users, onlineUserIds, lastSeenMap, currentUserId]
+  );
+
+  const getUserAvatarUrlById = useCallback(
+    (userId: string) => {
+      const user = users.find((item) => String(item.id) === String(userId));
+      if (user?.avatarUrl !== undefined) return user.avatarUrl || undefined;
+      return readPersistedUserAvatars()[String(userId)]?.url;
+    },
+    [users]
   );
 
   // Active user resolver
@@ -3876,6 +3886,7 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
         fetchDepartments,
         setCurrentUserId,
         getUserById,
+        getUserAvatarUrlById,
         isLoadingDms,
         isDmsConnected,
         isLiveSyncing,

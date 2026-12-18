@@ -29,6 +29,7 @@ export const ChatList: React.FC = () => {
     currentUser,
     users,
     getUserById,
+    getUserAvatarUrlById,
     setIsNewChatModalOpen,
     createChat,
     typingStatus,
@@ -300,10 +301,12 @@ export const ChatList: React.FC = () => {
               let chatAvatarBg = chat.avatarBg || 'bg-emerald-600';
               let chatAvatar = chat.name.slice(0, 2).toUpperCase();
               let otherUser: User | undefined;
+              let otherUserAvatarUrl: string | undefined;
 
               if (chat.type === 'direct') {
                 const otherUserId = chat.participantIds.find((id) => String(id) !== String(currentUser.id)) || chat.participantIds[0];
                 otherUser = getUserById(otherUserId);
+                otherUserAvatarUrl = getUserAvatarUrlById(otherUserId);
                 if (otherUser) {
                   chatDisplayName = otherUser.name;
                   chatAvatarBg = otherUser.avatarBg;
@@ -328,10 +331,10 @@ export const ChatList: React.FC = () => {
                     <div
                       className={`w-11 h-11 rounded-full overflow-hidden flex items-center justify-center font-bold text-white text-xs ${chatAvatarBg}`}
                     >
-                      {chat.type === 'direct' && otherUser?.avatarUrl ? (
+                      {chat.type === 'direct' && otherUserAvatarUrl ? (
                         <img
-                          src={otherUser.avatarUrl}
-                          alt={otherUser.name}
+                          src={otherUserAvatarUrl}
+                          alt={otherUser?.name || chatDisplayName}
                           className="w-full h-full object-cover object-center"
                         />
                       ) : (
