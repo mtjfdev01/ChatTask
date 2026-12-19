@@ -450,7 +450,7 @@ export interface LiveSyncOptions {
  */
 function computeUsersFingerprint(users: User[]): string {
   return `${users.length}_` + users
-    .map((u) => `${u.id}:${u.name}:${u.department}:${u.role}:${u.status}:${u.avatarUrl || ''}`)
+    .map((u) => `${u.id}:${u.name}:${u.department}:${u.role}:${u.status}:${u.avatarUrl || ''}:${u.avatarUpdatedAt || ''}`)
     .join('|');
 }
 

@@ -315,10 +315,35 @@ function mergeCachedUserAvatars(users: User[], cachedUsers: User[]): User[] {
   const cachedById = new Map(cachedUsers.map((user) => [String(user.id), user]));
   const persistedAvatars = readPersistedUserAvatars();
   return users.map((user) => {
-    if (user.avatarUrl) return user;
-    const cached = persistedAvatars[String(user.id)];
+    const id = String(user.id);
+    const memoryUser = cachedById.get(id);
+    const persisted = persistedAvatars[id];
+    const memoryTimestamp = memoryUser?.avatarUpdatedAt
+      ? Date.parse(memoryUser.avatarUpdatedAt)
+      : NaN;
+    const persistedTimestamp = persisted?.updatedAt ? Date.parse(persisted.updatedAt) : NaN;
+    const cached =
+      memoryUser?.avatarUrl && (
+        !persisted?.url ||
+        !Number.isFinite(persistedTimestamp) ||
+        (Number.isFinite(memoryTimestamp) && memoryTimestamp >= persistedTimestamp)
+      )
+        ? { url: memoryUser.avatarUrl, updatedAt: memoryUser.avatarUpdatedAt || undefined }
+        : persisted;
     const serverTimestamp = user.avatarUpdatedAt ? Date.parse(user.avatarUpdatedAt) : NaN;
     const cachedTimestamp = cached?.updatedAt ? Date.parse(cached.updatedAt) : NaN;
+
+    if (user.avatarUrl) {
+      if (
+        cached?.url &&
+        Number.isFinite(cachedTimestamp) &&
+        (!Number.isFinite(serverTimestamp) || cachedTimestamp > serverTimestamp)
+      ) {
+        return { ...user, avatarUrl: cached.url, avatarUpdatedAt: cached.updatedAt };
+      }
+      return user;
+    }
+
     if (
       user.avatarUrl === null &&
       Number.isFinite(serverTimestamp) &&
@@ -327,9 +352,8 @@ function mergeCachedUserAvatars(users: User[], cachedUsers: User[]): User[] {
       return user;
     }
 
-    const cachedAvatar = cachedById.get(String(user.id))?.avatarUrl || cached?.url;
-    return cachedAvatar
-      ? { ...user, avatarUrl: cachedAvatar, avatarUpdatedAt: cached?.updatedAt || user.avatarUpdatedAt }
+    return cached?.url
+      ? { ...user, avatarUrl: cached.url, avatarUpdatedAt: cached.updatedAt || user.avatarUpdatedAt }
       : user;
   });
 }
@@ -1381,9 +1405,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       }
 
       if (fetchedUsers.length > 0) {
-        setUsers((previous) => mergeCachedUserAvatars(fetchedUsers, previous));
-        persistUserAvatars(fetchedUsers);
-        const signedInUser = fetchedUsers.find((user) => String(user.id) === String(syncUserId));
+        const resolvedUsers = mergeCachedUserAvatars(fetchedUsers, []);
+        persistUserAvatars(resolvedUsers);
+        setUsers((previous) => mergeCachedUserAvatars(resolvedUsers, previous));
+        const signedInUser = resolvedUsers.find((user) => String(user.id) === String(syncUserId));
         if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
         // Ensure currentUserId points to the actual logged-in user if email is matched
         if (dmsApi.currentEmail) {
@@ -1536,9 +1561,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       ]);
 
       if (fetchedUsers && fetchedUsers.length > 0) {
-        setUsers((previous) => mergeCachedUserAvatars(fetchedUsers, previous));
-        persistUserAvatars(fetchedUsers);
-        const signedInUser = fetchedUsers.find((user) => String(user.id) === String(syncUserId));
+        const resolvedUsers = mergeCachedUserAvatars(fetchedUsers, []);
+        persistUserAvatars(resolvedUsers);
+        setUsers((previous) => mergeCachedUserAvatars(resolvedUsers, previous));
+        const signedInUser = resolvedUsers.find((user) => String(user.id) === String(syncUserId));
         if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
       }
 
@@ -1653,9 +1679,10 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
       // 1. Dynamic Users & Directory update
       const updatedUsers = delta.users;
       if (delta.changed.users && updatedUsers && updatedUsers.length > 0) {
-        setUsers((previous) => mergeCachedUserAvatars(updatedUsers, previous));
-        persistUserAvatars(updatedUsers);
-        const signedInUser = updatedUsers.find((user) => String(user.id) === String(currentUserId));
+        const resolvedUsers = mergeCachedUserAvatars(updatedUsers, []);
+        persistUserAvatars(resolvedUsers);
+        setUsers((previous) => mergeCachedUserAvatars(resolvedUsers, previous));
+        const signedInUser = resolvedUsers.find((user) => String(user.id) === String(currentUserId));
         if (signedInUser?.avatarUrl) persistUserAvatar(signedInUser.id, signedInUser.avatarUrl);
       }
 
