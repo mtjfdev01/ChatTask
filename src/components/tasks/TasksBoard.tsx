@@ -42,6 +42,19 @@ export const TasksBoard: React.FC = () => {
   const isTaskOverdue = (task: Task) =>
     new Date(task.dueDate).getTime() < now &&
     !['completed', 'closed', 'cancelled'].includes(task.status);
+  const directReportIds = new Set((currentUser.directReportIds || []).map(String));
+  const normalizedRole = String(currentUser.role || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  const hasTeamManagementRole =
+    /(^|_)(manager|lead|leader|head|supervisor|admin)(_|$)/.test(normalizedRole) ||
+    normalizedRole === 'teamlead' ||
+    normalizedRole === 'teamleader';
+  const canViewTeamTasks = directReportIds.size > 0 || hasTeamManagementRole;
+  const isTeamTask = (task: Task) =>
+    task.assigneeIds?.some((id) => directReportIds.has(String(id))) ||
+    Boolean(task.reporterIds?.map(String).includes(String(currentUser.id)));
 
   useEffect(() => {
     const mobileQuery = window.matchMedia('(max-width: 639px)');
@@ -77,9 +90,7 @@ export const TasksBoard: React.FC = () => {
       return String(task.creatorId) === String(currentUser.id);
     }
     if (activeFilterTab === 'team') {
-      const isTeamReport = task.assigneeIds?.some((id) => currentUser.directReportIds?.map(String).includes(String(id)));
-      const isReportedToMe = task.reporterIds && task.reporterIds.map(String).includes(String(currentUser.id));
-      return isTeamReport || isReportedToMe;
+      return isTeamTask(task);
     }
     if (activeFilterTab === 'overdue') {
       return isTaskOverdue(task);
@@ -118,17 +129,13 @@ export const TasksBoard: React.FC = () => {
     : createdByMeCount;
   const reviewCount = deptTasks.filter((t) => t.status === 'under_review').length;
   const overdueCount = deptTasks.filter(isTaskOverdue).length;
-  const teamTasksCount = deptTasks.filter(
-    (t) =>
-      t.assigneeIds?.some((id) => currentUser.directReportIds?.map(String).includes(String(id))) ||
-      (t.reporterIds && t.reporterIds.map(String).includes(String(currentUser.id)))
-  ).length;
+  const teamTasksCount = deptTasks.filter(isTeamTask).length;
 
   const filterTabs: { id: TaskFilterTab; label: string; count: number }[] = [
     { id: 'all', label: 'All Tasks', count: totalTasksCount },
     { id: 'my', label: 'My Tasks', count: myTasksTabCount },
-    ...(currentUser.directReportIds && currentUser.directReportIds.length > 0
-      ? [{ id: 'team' as const, label: 'Team', count: teamTasksCount }]
+    ...(canViewTeamTasks
+      ? [{ id: 'team' as const, label: 'Team Tasks', count: teamTasksCount }]
       : []),
     { id: 'assigned_by_me', label: 'Created By Me', count: createdByMeTabCount },
     { id: 'needs_approval', label: 'Needs Approval', count: reviewCount },

@@ -1197,9 +1197,13 @@ class DmsApiService {
           )
         : undefined;
 
-      // Find direct reports from user relationships
+      // Find direct reports from both legacy manager_id and configured multi-manager relationships
       const directReports = dmsUsers
-        .filter((d: any) => Number(d.manager_id) === Number(u.id))
+        .filter((d: any) => {
+          const managerIds = Array.isArray(d.manager_ids) ? d.manager_ids.map(Number) : [];
+          if (d.manager_id != null) managerIds.push(Number(d.manager_id));
+          return managerIds.includes(Number(u.id));
+        })
         .map((d: any) => String(d.id));
 
       return {

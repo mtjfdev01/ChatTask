@@ -1,31 +1,50 @@
 import React, { useState } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { TaskCard } from '../tasks/TaskCard';
-import { TaskStatus } from '../../types';
-import { X, PlusCircle, Filter, ListTodo } from 'lucide-react';
+import { Task, TaskStatus } from '../../types';
+import { X, PlusCircle, ListTodo, Filter, ChevronDown } from 'lucide-react';
+
+type TaskStatusFilter = 'all' | TaskStatus;
+
+const TASK_STATUS_FILTERS: { id: TaskStatusFilter; label: string }[] = [
+  { id: 'all', label: 'All tasks' },
+  { id: 'todo', label: 'To Do' },
+  { id: 'in_progress', label: 'In Progress' },
+  { id: 'under_review', label: 'Pending Approval' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'rejected', label: 'Rejected' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'closed', label: 'Closed' },
+  { id: 'blocked', label: 'Blocked' },
+  { id: 'cancelled', label: 'Cancelled' },
+];
+
+function matchesStatusFilter(task: Task, filter: TaskStatusFilter): boolean {
+  return filter === 'all' || task.status === filter;
+}
 
 export const TasksInChatDrawer: React.FC = () => {
   const {
     activeChat,
     isTasksInChatOpen,
     setIsTasksInChatOpen,
-    tasks,
     getTasksForChat,
     openCreateTaskModal,
     currentUser,
   } = useAppStore();
 
-  const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<TaskStatusFilter>('all');
 
   if (!isTasksInChatOpen || !activeChat) return null;
 
   // Find all tasks associated with this conversation (using unified store resolver)
   const chatTasks = activeChat ? getTasksForChat(activeChat.id) : [];
 
-  const filteredTasks = chatTasks.filter((t) => {
-    if (statusFilter === 'all') return true;
-    return t.status === statusFilter;
-  });
+  const filteredTasks = chatTasks.filter((task) => matchesStatusFilter(task, statusFilter));
+  const statusFilters = TASK_STATUS_FILTERS.map((filter) => ({
+    ...filter,
+    count: chatTasks.filter((task) => matchesStatusFilter(task, filter.id)).length,
+  }));
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-black/40 backdrop-blur-xs flex justify-end animate-in fade-in duration-150">
@@ -49,38 +68,35 @@ export const TasksInChatDrawer: React.FC = () => {
           </button>
         </div>
 
-        {/* Filter Strip */}
-        <div className="p-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {(
-            [
-              { id: 'all' as const, label: 'All', count: chatTasks.length },
-              { id: 'todo' as const, label: 'To Do', count: chatTasks.filter((t) => t.status === 'todo').length },
-              { id: 'in_progress' as const, label: 'In Progress', count: chatTasks.filter((t) => t.status === 'in_progress').length },
-              { id: 'under_review' as const, label: 'Review', count: chatTasks.filter((t) => t.status === 'under_review').length },
-              { id: 'completed' as const, label: 'Done', count: chatTasks.filter((t) => t.status === 'completed').length },
-            ] as const
-          ).map((filter) => (
-            <button
-              key={filter.id}
-              onClick={() => setStatusFilter(filter.id)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
-                statusFilter === filter.id
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900'
-              }`}
+        {/* Status filter */}
+        <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800">
+          <label htmlFor="tasks-in-chat-status-filter" className="sr-only">
+            Filter tasks by status
+          </label>
+          <div className="relative">
+            <Filter className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <select
+              id="tasks-in-chat-status-filter"
+              value={statusFilter}
+              onChange={(event) => {
+                const selectedFilter = TASK_STATUS_FILTERS.find(
+                  (filter) => filter.id === event.target.value,
+                );
+                if (selectedFilter) setStatusFilter(selectedFilter.id);
+              }}
+              className="w-full appearance-none rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-10 text-sm font-medium text-slate-700 outline-none transition-colors focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/15 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              <span>{filter.label}</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold tabular-nums leading-none ${
-                  statusFilter === filter.id
-                    ? 'bg-emerald-800 text-white'
-                    : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {filter.count}
-              </span>
-            </button>
-          ))}
+              {statusFilters.map((filter) => (
+                <option key={filter.id} value={filter.id}>
+                  {filter.label} ({filter.count})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
+          <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            Showing {filteredTasks.length} of {chatTasks.length} tasks
+          </p>
         </div>
 
         {/* Task List */}

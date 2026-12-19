@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 const pwaBuildVersionPlugin = () => ({
   name: 'chat-task-pwa-build-version',
@@ -22,7 +22,15 @@ const pwaBuildVersionPlugin = () => ({
   },
 });
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const dmsApiTarget =
+    process.env.VITE_DMS_API_URL ||
+    env.VITE_DMS_API_URL ||
+    process.env.VITE_API_URL ||
+    env.VITE_API_URL ||
+    'http://localhost:3000';
+
   return {
     plugins: [react(), tailwindcss(), pwaBuildVersionPlugin()],
     resolve: {
@@ -40,7 +48,7 @@ export default defineConfig(() => {
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
       proxy: {
         '/dms-api': {
-          target: process.env.VITE_DMS_API_URL || 'http://localhost:3000',
+          target: dmsApiTarget,
           changeOrigin: true,
           rewrite: (p) => p.replace(/^\/dms-api/, ''),
         },
