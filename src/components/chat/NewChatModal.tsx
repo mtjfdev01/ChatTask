@@ -8,6 +8,7 @@ export const NewChatModal: React.FC = () => {
     isNewChatModalOpen,
     setIsNewChatModalOpen,
     users,
+    getUserAvatarUrlById,
     currentUser,
     departments: storeDepartments,
     createChat,
@@ -227,6 +228,7 @@ export const NewChatModal: React.FC = () => {
                 <div className="p-1 space-y-1">
                   {deptUsers.map((user) => {
                     const isSelected = selectedUserIds.includes(user.id);
+                    const avatarUrl = getUserAvatarUrlById(user.id);
 
                     return (
                       <div key={user.id} className="relative group">
@@ -241,9 +243,17 @@ export const NewChatModal: React.FC = () => {
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="relative shrink-0">
                               <div
-                                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-white text-xs ${user.avatarBg}`}
+                                className={`w-8 h-8 overflow-hidden rounded-full flex items-center justify-center font-bold text-white text-xs ${user.avatarBg}`}
                               >
-                                {user.avatar}
+                                {avatarUrl ? (
+                                  <img
+                                    src={avatarUrl}
+                                    alt={user.name}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  user.avatar
+                                )}
                               </div>
                               <span
                                 className={`absolute bottom-0 right-0 w-2 h-2 rounded-full ring-2 ring-white dark:ring-slate-900 ${

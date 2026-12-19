@@ -666,8 +666,20 @@ export const AppStoreProvider: React.FC<{ children: ReactNode }> = ({ children }
   const getUserAvatarUrlById = useCallback(
     (userId: string) => {
       const user = users.find((item) => String(item.id) === String(userId));
-      if (user?.avatarUrl !== undefined) return user.avatarUrl || undefined;
-      return readPersistedUserAvatars()[String(userId)]?.url;
+      if (user?.avatarUrl) return user.avatarUrl;
+
+      const cached = readPersistedUserAvatars()[String(userId)];
+      const serverTimestamp = user?.avatarUpdatedAt ? Date.parse(user.avatarUpdatedAt) : NaN;
+      const cachedTimestamp = cached?.updatedAt ? Date.parse(cached.updatedAt) : NaN;
+      if (
+        user?.avatarUrl === null &&
+        Number.isFinite(serverTimestamp) &&
+        (!Number.isFinite(cachedTimestamp) || serverTimestamp > cachedTimestamp)
+      ) {
+        return undefined;
+      }
+
+      return cached?.url;
     },
     [users]
   );
