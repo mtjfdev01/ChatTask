@@ -17,7 +17,7 @@ import {
   FolderKanban,
 } from 'lucide-react';
 
-type TaskFilterTab = 'my' | 'assigned_by_me' | 'team' | 'overdue' | 'all';
+type TaskFilterTab = 'my' | 'assigned_by_me' | 'team' | 'overdue' | 'needs_approval' | 'all';
 
 export const TasksBoard: React.FC = () => {
   const {
@@ -38,6 +38,10 @@ export const TasksBoard: React.FC = () => {
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('list');
   const [searchQuery, setSearchQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState<'all' | Department>('all');
+  const now = Date.now();
+  const isTaskOverdue = (task: Task) =>
+    new Date(task.dueDate).getTime() < now &&
+    !['completed', 'closed', 'cancelled'].includes(task.status);
 
   useEffect(() => {
     const mobileQuery = window.matchMedia('(max-width: 639px)');
@@ -66,11 +70,6 @@ export const TasksBoard: React.FC = () => {
       return false;
     }
 
-    const now = Date.now();
-    const isOverdue =
-      new Date(task.dueDate).getTime() < now &&
-      !['completed', 'closed', 'cancelled'].includes(task.status);
-
     if (activeFilterTab === 'my') {
       return task.assigneeIds?.map(String).includes(String(currentUser.id));
     }
@@ -83,7 +82,10 @@ export const TasksBoard: React.FC = () => {
       return isTeamReport || isReportedToMe;
     }
     if (activeFilterTab === 'overdue') {
-      return isOverdue;
+      return isTaskOverdue(task);
+    }
+    if (activeFilterTab === 'needs_approval') {
+      return task.status === 'under_review';
     }
     return true;
   });
@@ -101,12 +103,21 @@ export const TasksBoard: React.FC = () => {
   const createdByMeCount = deptTasks.filter((t) =>
     String(t.creatorId) === String(currentUser.id)
   ).length;
+  const isOverdueTabSelected = activeFilterTab === 'overdue';
+  const myTasksTabCount = isOverdueTabSelected
+    ? deptTasks.filter(
+        (t) =>
+          t.assigneeIds?.map(String).includes(String(currentUser.id)) &&
+          !isTaskOverdue(t)
+      ).length
+    : myTasksCount;
+  const createdByMeTabCount = isOverdueTabSelected
+    ? deptTasks.filter(
+        (t) => String(t.creatorId) === String(currentUser.id) && !isTaskOverdue(t)
+      ).length
+    : createdByMeCount;
   const reviewCount = deptTasks.filter((t) => t.status === 'under_review').length;
-  const overdueCount = deptTasks.filter(
-    (t) =>
-      new Date(t.dueDate).getTime() < Date.now() &&
-      !['completed', 'closed', 'cancelled'].includes(t.status)
-  ).length;
+  const overdueCount = deptTasks.filter(isTaskOverdue).length;
   const teamTasksCount = deptTasks.filter(
     (t) =>
       t.assigneeIds?.some((id) => currentUser.directReportIds?.map(String).includes(String(id))) ||
@@ -115,11 +126,12 @@ export const TasksBoard: React.FC = () => {
 
   const filterTabs: { id: TaskFilterTab; label: string; count: number }[] = [
     { id: 'all', label: 'All Tasks', count: totalTasksCount },
-    { id: 'my', label: 'My Tasks', count: myTasksCount },
+    { id: 'my', label: 'My Tasks', count: myTasksTabCount },
     ...(currentUser.directReportIds && currentUser.directReportIds.length > 0
       ? [{ id: 'team' as const, label: 'Team', count: teamTasksCount }]
       : []),
-    { id: 'assigned_by_me', label: 'Created By Me', count: createdByMeCount },
+    { id: 'assigned_by_me', label: 'Created By Me', count: createdByMeTabCount },
+    { id: 'needs_approval', label: 'Needs Approval', count: reviewCount },
     { id: 'overdue', label: 'Overdue', count: overdueCount },
   ];
 
@@ -177,15 +189,15 @@ export const TasksBoard: React.FC = () => {
         {/* Mobile Compact KPI Strip */}
         <div className="grid grid-cols-4 gap-1.5 sm:hidden">
           <div className="px-2 py-1.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-center">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium block truncate">My Active</span>
-            <span className="text-sm font-bold text-slate-900 dark:text-slate-100 font-mono tabular-nums leading-none">
-              {myTasksCount}
-            </span>
-          </div>
-          <div className="px-2 py-1.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-center">
             <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium block truncate">Total Tasks</span>
             <span className="text-sm font-bold text-slate-900 dark:text-slate-100 font-mono tabular-nums leading-none">
               {totalTasksCount}
+            </span>
+          </div>
+          <div className="px-2 py-1.5 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 text-center">
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium block truncate">My Active</span>
+            <span className="text-sm font-bold text-slate-900 dark:text-slate-100 font-mono tabular-nums leading-none">
+              {myTasksCount}
             </span>
           </div>
           <div className="px-2 py-1.5 rounded-lg border border-amber-200/90 dark:border-amber-950 bg-amber-50/50 dark:bg-amber-950/25 text-center">
@@ -205,15 +217,15 @@ export const TasksBoard: React.FC = () => {
         {/* Desktop KPI Grid */}
         <div className="hidden sm:grid sm:grid-cols-4 gap-2.5">
           <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
-            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">My Active Tasks</span>
-            <p className="text-lg font-bold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-0.5">
-              {myTasksCount}
-            </p>
-          </div>
-          <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
             <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Total Tasks</span>
             <p className="text-lg font-bold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-0.5">
               {totalTasksCount}
+            </p>
+          </div>
+          <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">My Active Tasks</span>
+            <p className="text-lg font-bold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-0.5">
+              {myTasksCount}
             </p>
           </div>
           <div className="p-2.5 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20">

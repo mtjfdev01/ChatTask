@@ -19,6 +19,20 @@ import {
 } from '../types';
 import { chatSocket } from './chatSocket';
 
+class DmsApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = 'DmsApiError';
+  }
+}
+
+function isEndpointUnavailable(error: unknown): error is DmsApiError {
+  return error instanceof DmsApiError && (error.status === 403 || error.status === 404);
+}
+
 /**
  * Dynamically resolves the DMS/ERP backend URL.
  * Supports production Railway deployment (https://mtjf-erp-backend.up.railway.app),
@@ -1032,7 +1046,7 @@ class DmsApiService {
 
     if (!response.ok) {
       const err = await response.json().catch(() => ({ message: response.statusText }));
-      throw new Error(err.message || `DMS API error: ${response.status}`);
+      throw new DmsApiError(err.message || `DMS API error: ${response.status}`, response.status);
     }
 
     return response.json();
@@ -1115,45 +1129,55 @@ class DmsApiService {
    * Prioritizes /chat/users (no strict admin permission required) with fallbacks to /users.
    */
   async fetchUsers(): Promise<User[]> {
-    let dmsUsers: any[] = [];
+    let dmsUsers: any[] | null = null;
 
     // 1. Primary: Fetch from backend chat module (/chat/users)
     try {
       const chatRes = await this.request<{ success?: boolean; data?: any[] }>('/chat/users');
-      if (chatRes && Array.isArray(chatRes.data) && chatRes.data.length > 0) {
-        dmsUsers = chatRes.data;
+      if (!chatRes || !Array.isArray(chatRes.data)) {
+        throw new Error('The chat user directory returned an invalid response.');
       }
-    } catch (err: any) {
-      console.warn('Could not list users from /chat/users:', err?.message);
+      dmsUsers = chatRes.data;
+    } catch (err: unknown) {
+      if (!(err instanceof DmsApiError) || err.status !== 404) {
+        throw err;
+      }
+      console.warn('The /chat/users endpoint is unavailable; trying the legacy user directory.');
     }
 
-    // 2. Fallback: try /users?page=1&pageSize=200
-    if (dmsUsers.length === 0) {
+    // Use legacy directory endpoints only when the avatar-aware chat endpoint is unavailable.
+    if (dmsUsers === null) {
       try {
         const res = await this.request<{ data?: any[]; pagination?: any }>('/users?page=1&pageSize=200');
-        if (res && Array.isArray(res.data) && res.data.length > 0) {
+        if (res && Array.isArray(res.data)) {
           dmsUsers = res.data;
         }
-      } catch (err: any) {
-        console.warn('Could not list users from /users:', err?.message);
+      } catch (err: unknown) {
+        if (!isEndpointUnavailable(err)) {
+          throw err;
+        }
+        console.warn('The /users endpoint is unavailable:', err.message);
       }
     }
 
-    // 3. Fallback: try /users/options
-    if (dmsUsers.length === 0) {
+    if (dmsUsers === null) {
       try {
         const optionsRes = await this.request<any[]>('/users/options');
-        if (Array.isArray(optionsRes) && optionsRes.length > 0) {
+        if (Array.isArray(optionsRes)) {
           dmsUsers = optionsRes;
         }
-      } catch (err: any) {
-        console.warn('Could not list users from /users/options:', err?.message);
+      } catch (err: unknown) {
+        if (!isEndpointUnavailable(err)) {
+          throw err;
+        }
+        console.warn('The /users/options endpoint is unavailable:', err.message);
       }
     }
 
-    if (dmsUsers.length === 0) {
+    if (dmsUsers === null) {
       return this.cachedUsers;
     }
+    if (dmsUsers.length === 0) return [];
 
     const mappedUsers = dmsUsers.map((u: any): User => {
       const rawFullName =
