@@ -36,6 +36,7 @@ let updateListeners: UpdateCallback[] = [];
 let pushListeners: PushCallback[] = [];
 let swRegistration: ServiceWorkerRegistration | null = null;
 let updateCheckTimer: ReturnType<typeof setInterval> | null = null;
+const watchedInstallingWorkers = new WeakSet<ServiceWorker>();
 
 function notifyUpdateAvailable(registration: ServiceWorkerRegistration) {
   updateListeners.forEach((fn) => fn(registration));
@@ -45,6 +46,8 @@ function watchInstallingWorker(
   registration: ServiceWorkerRegistration,
   installingWorker: ServiceWorker
 ) {
+  if (watchedInstallingWorkers.has(installingWorker)) return;
+  watchedInstallingWorkers.add(installingWorker);
   installingWorker.addEventListener('statechange', () => {
     if (installingWorker.state === 'installed') {
       if (navigator.serviceWorker.controller) {
@@ -68,14 +71,19 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   try {
     const registration = await navigator.serviceWorker.register('/sw.js', {
       scope: '/',
+      updateViaCache: 'none',
     });
     swRegistration = registration;
 
-    registration.addEventListener('updatefound', () => {
+    const watchCurrentInstall = () => {
       const installingWorker = registration.installing;
-      if (!installingWorker) return;
-      watchInstallingWorker(registration, installingWorker);
+      if (installingWorker) watchInstallingWorker(registration, installingWorker);
+    };
+
+    registration.addEventListener('updatefound', () => {
+      watchCurrentInstall();
     });
+    watchCurrentInstall();
 
     // Already waiting from a previous visit / background update
     if (registration.waiting && navigator.serviceWorker.controller) {

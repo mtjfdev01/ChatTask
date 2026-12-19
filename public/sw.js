@@ -7,7 +7,8 @@
  * - Cache ONLY static app shell assets (HTML, CSS, JS, Fonts, Icons) and offline fallback.
  */
 
-const CACHE_VERSION = 'chattask-v1.3.2';
+const BUILD_VERSION = '__CHAT_TASK_BUILD_VERSION__';
+const CACHE_VERSION = `chattask-v1.3.2-${BUILD_VERSION}`;
 const STATIC_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BRAND_ICON = '/icons/mtjf-logo-192.png';
